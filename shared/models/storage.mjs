@@ -7,6 +7,8 @@ function check(data,key){const p=data[key];if(!p||p.userErrors?.length)throw Err
 export const keyOf=ref=>{if(!refPattern.test(ref))throw Error("Invalid preorder reference.");return "request_"+ref.slice(6).toLowerCase();};
 const capKey=c=>{const id=c.id?.split("/").pop();if(!/^\d+$/.test(id||""))throw Error("Invalid campaign ID.");return "cap_"+id;};
 const decode=m=>m?JSON.parse(m.value):null;
+const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 export async function readPrivate(api,keys){
   if(!keys.length||keys.length>25||keys.some(k=>!/^[a-z0-9_]{3,64}$/.test(k)))throw Error("Invalid private keys.");
   const q=keys.map((key,i)=>"f"+i+":metafield(namespace:"+JSON.stringify(NS)+",key:"+JSON.stringify(key)+"){value compareDigest}").join(" ");
@@ -36,11 +38,11 @@ export async function claimRequest(api,record,createdAt){
   const index=check(await api("mutation ClaimRequest($input:MetaobjectCreateInput!){metaobjectCreate(metaobject:$input){metaobject{id} userErrors{field message}}}",{input:{type:"$app:request_index",handle:reference.toLowerCase(),fields}}),"metaobjectCreate").metaobject;
   await atomicWrite(api,[privateWrite(p.owner,p.field,{record,draftId:null,createdAt,updatedAt:createdAt,indexId:index.id})]);
 }
-export async function linkRequest(api,reference,draftId){
+export async function linkRequest(api,reference,draftId,customerId){
   if(!draftPattern.test(draftId))throw Error("Invalid draft.");
   const p=await getStored(api,reference);
   if(!p.snapshot||p.snapshot.draftId&&p.snapshot.draftId!==draftId)throw Error("Request link conflict.");
-  await atomicWrite(api,[privateWrite(p.owner,p.field,{...p.snapshot,draftId,updatedAt:new Date().toISOString()})]);
+  await atomicWrite(api,[privateWrite(p.owner,p.field,{...p.snapshot,draftId,...(customerId?{customerId}:{}),updatedAt:new Date().toISOString()})]);
 }
 export async function recordWrite(api,d,next){
   const p=await getStored(api,next.reference);
@@ -51,8 +53,8 @@ export async function recordWrite(api,d,next){
     if(!indexId)indexId=check(await api("mutation IndexLegacy($input:MetaobjectCreateInput!){metaobjectCreate(metaobject:$input){metaobject{id} userErrors{field message}}}",{input:{type:"$app:request_index",handle:next.reference.toLowerCase(),fields:[{key:"reference",value:next.reference},{key:"created_at",value:d.createdAt||new Date().toISOString()}]}}),"metaobjectCreate").metaobject.id;
   }
   const current=JSON.parse(d.record.value);
-  if(p.snapshot?.record&&JSON.stringify(p.snapshot.record)!==JSON.stringify(current))throw Error("Private and draft snapshots differ. Review the record before changing it.");
-  return privateWrite(p.owner,p.field,{record:next,draftId:d.id,createdAt:p.snapshot?.createdAt||d.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),indexId});
+  if(p.snapshot?.record&&!same(p.snapshot.record,current))throw Error("Private and draft snapshots differ. Review the record before changing it.");
+  return privateWrite(p.owner,p.field,{record:next,draftId:d.id,createdAt:p.snapshot?.createdAt||d.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),indexId,customerId:p.snapshot?.customerId||d.customer?.id||null});
 }
 export async function listHistory(api,after=null){
   const {metaobjects:p}=await api("query History($after:String){metaobjects(type:\"$app:request_index\",first:25,after:$after){nodes{id fields{key value}} pageInfo{hasNextPage endCursor}}}",{after});
@@ -63,7 +65,7 @@ export async function listHistory(api,after=null){
 }
 export async function backfill(api,d){
   const record=JSON.parse(d.record.value),p=await getStored(api,record.reference);
-  if(p.snapshot){if(p.snapshot.draftId===d.id&&JSON.stringify(p.snapshot.record)===JSON.stringify(record))return;throw Error("Existing private record differs; review manually.");}
+  if(p.snapshot){if(p.snapshot.draftId===d.id&&same(p.snapshot.record,record))return;throw Error("Existing private record differs; review manually.");}
   const write=await recordWrite(api,d,record);await atomicWrite(api,[write]);
 }
 export const boundedInt=(v,max=5000)=>{const n=Number(v||0);if(!Number.isInteger(n)||n<0||n>max)throw Error("Limit must be a non-negative whole number up to "+max+".");return n;};
@@ -104,3 +106,19 @@ export async function capacityReleaseWrites(api,record,lines){
   });
 }
 export async function capacitySummary(api,c){const p=await readPrivate(api,[capKey(c)]);const reservations=p.fields[0].value?.reservations||{};return {references:Object.keys(reservations),units:Object.values(reservations).reduce((n,r)=>n+Object.values(r.items).reduce((a,b)=>a+b,0),0)};}
+
+export async function releaseUnlinkedClaim(api,reference,reason){
+  if(!reason?.trim())throw Error("Reconciliation reason required.");
+  const p=await getStored(api,reference),s=p.snapshot;
+  if(!s||s.draftId||s.record.status!=="review")throw Error("Only an unlinked intake claim can be released.");
+  const {draftOrders}=await api("query LookupClaim($q:String!){draftOrders(first:10,query:$q){nodes{id tags}}}",{q:"tag:"+reference});
+  if(draftOrders.nodes.some(d=>d.tags.includes(reference)))throw Error("A matching Shopify draft exists; do not release.");
+  const record={...s.record,status:"cancelled",closeReason:reason.trim().slice(0,250),events:[...s.record.events,{action:"Unlinked claim reconciled and released",at:new Date().toISOString()}]};
+  await atomicWrite(api,[privateWrite(p.owner,p.field,{...s,record,updatedAt:new Date().toISOString()}),...await capacityReleaseWrites(api,s.record,[])]);
+}
+export async function repairLink(api,d){
+  const record=JSON.parse(d.record.value),p=await getStored(api,record.reference);
+  if(!p.snapshot)return backfill(api,d);
+  if(p.snapshot.draftId&&p.snapshot.draftId!==d.id||!same(p.snapshot.record,record))throw Error("Private record and draft differ; no overwrite performed.");
+  if(!p.snapshot.draftId)await linkRequest(api,record.reference,d.id,d.customer?.id);
+}

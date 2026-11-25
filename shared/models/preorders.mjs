@@ -8,7 +8,7 @@ export const RECORD = "aura_preorder_record";
 export const API_VERSION = "2026-07";
 const moneyFields = "shopMoney { amount currencyCode }";
 const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
-const draftFields = "id name createdAt status invoiceSentAt tags email shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
+const draftFields = "id name createdAt status invoiceSentAt tags email customer {id} shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
 export async function admin(query, variables = {}) {
   const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
   const body = await res.json();
@@ -65,12 +65,17 @@ export async function configureVariant(v,enabled,campaign,options={},api=admin) 
   const override=options.rate===undefined?(v.rate?.value||"0"):String(options.rate||"0");
   if(override!=="0")rateOf(override);
   const limit=storage.boundedInt(options.limit??(safeDisplay(v).limit||0));
-  const cfg=enabled?{campaign:c.handle,state:c.state,opensAt:c.opens_at,closesAt:c.closes_at,arrival:c.arrival,rate:resolveRate({...v,rate:{value:override}},c,await storage.getSettings(api)),limit}:null;
+  const cfg=enabled?{campaign:c.handle,state:c.state,opensAt:c.opens_at,closesAt:c.closes_at,arrival:c.arrival,visibility:c.visibility==="private"?"private":"public",rate:resolveRate({...v,rate:{value:override}},c,await storage.getSettings(api)),limit}:null;
   if(!enabled&&(!["pre-order","preorder"].includes(v.fulfillment?.value)||!v.campaign?.value||v.campaign.value==="none"))throw new Error("This variant was not explicitly configured for preorder.");
   const fields=[{ownerId:v.id,namespace:NS,key:"fulfillment_type",type:"single_line_text_field",value:enabled?"pre-order":"temporarily-unavailable",compareDigest:v.fulfillment?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_campaign",type:"single_line_text_field",value:enabled?campaign:"none",compareDigest:v.campaign?.compareDigest??null}];
   fields.push({ownerId:v.id,namespace:NS,key:"aura_preorder_display",type:"json",value:JSON.stringify(cfg||{state:"closed"}),compareDigest:v.display?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:override,compareDigest:v.rate?.compareDigest??null});
   await storage.atomicWrite(api,fields);
 }
+export async function setProductRate(productId,rate,api=admin){const value=Number(rate||0);if(value)rateOf(value);const {product}=await api("query ProductRate($id:ID!){product(id:$id){id rate:metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest}}}",{id:productId});if(!product)throw Error("Product unavailable.");await storage.atomicWrite(api,[{ownerId:product.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:String(value),compareDigest:product.rate?.compareDigest??null}]);}
+export async function variantsForProducts(ids,api=admin){const all=[];for(const id of ids){if(!/^gid:\/\/shopify\/Product\/\d+$/.test(id))throw Error("Invalid product ID.");let after=null;do{const {product}=await api("query ProductVariants($id:ID!,$after:String){product(id:$id){variants(first:50,after:$after){nodes{"+variantFields+"} pageInfo{hasNextPage endCursor}}}}",{id,after});if(!product)throw Error("Product unavailable.");all.push(...product.variants.nodes);if(all.length>500)throw Error("Select at most 500 variants per bulk operation.");after=product.variants.pageInfo.hasNextPage?product.variants.pageInfo.endCursor:null;}while(after);}return all;}
+export async function configureBulk(ids,campaign,enabled,options={},api=admin){if(!ids.length||ids.length>500)throw Error("Select 1–500 variants.");const results=[];for(let i=0;i<ids.length;i+=50){const variants=await getVariants(ids.slice(i,i+50),api);for(const v of variants){try{await configureVariant(v,enabled,campaign,options,api);results.push({id:v.id,title:v.product.title+" / "+v.title,ok:true});}catch(e){results.push({id:v.id,title:v.product.title+" / "+v.title,ok:false,message:e.message});}}}return results;}
+export async function campaignVariants(handle,api=admin){const selected=[];let after=null;do{const p=(await api("query CampaignVariants($after:String){productVariants(first:100,after:$after){nodes{"+variantFields+"} pageInfo{hasNextPage endCursor}}}",{after})).productVariants;selected.push(...p.nodes.filter(v=>v.campaign?.value===handle));after=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;}while(after);return selected;}
+export async function refreshCampaignDisplay(c,api=admin){const variants=await campaignVariants(c.handle,api),settings=await storage.getSettings(api);let updated=0,failed=[];for(const v of variants){try{const config={campaign:c.handle,state:c.state,opensAt:c.opens_at,closesAt:c.closes_at,arrival:c.arrival,rate:resolveRate(v,c,settings),limit:storage.boundedInt(safeDisplay(v).limit),visibility:c.visibility==="private"?"private":"public"};await storage.atomicWrite(api,[{ownerId:v.id,namespace:NS,key:"aura_preorder_display",type:"json",value:JSON.stringify(config),compareDigest:v.display?.compareDigest??null}]);updated++;}catch(e){failed.push({id:v.id,message:e.message});}}return {updated,failed};}
 export function safeDisplay(v){try{return JSON.parse(v.display?.value||"{}")||{};}catch{return {};}}
 export function resolveRate(v,c,settings){return rateOf(Number(v.rate?.value)||Number(v.productRate?.rate?.value)||Number(c.rate)||settings.defaultRate);}
 export async function listCampaigns(after=null, api=admin) {
@@ -90,9 +95,9 @@ export async function saveCampaign(c) {
   return mutation(await admin("mutation NewCampaign($input:MetaobjectCreateInput!){metaobjectCreate(metaobject:$input){metaobject{id} userErrors{message field}}}",{input:{type:"$app:campaign",fields}}),"metaobjectCreate").metaobject;
 }
 export function recordOf(d) {try {const r=JSON.parse(d?.record?.value);return r?.version===1&&r?.reference&&Array.isArray(r.items)?r:null;}catch{return null;}}
-export async function listRequests(after=null,api=admin) {
-  const {draftOrders}=await api("query Requests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{"+draftFields+"} pageInfo{hasNextPage endCursor}}}",{after,q:"tag:"+REQUEST_TAG});
-  return {...draftOrders,nodes:draftOrders.nodes.filter(d=>d.tags.includes(TAG)&&recordOf(d))};
+export async function listRequests(after=null,api=admin,customerId=null) {
+  const {draftOrders}=await api("query Requests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{"+draftFields+"} pageInfo{hasNextPage endCursor}}}",{after,q:"tag:"+REQUEST_TAG+(customerId?" customer_id:"+customerId.split("/").pop():"")});
+  return {...draftOrders,nodes:draftOrders.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d)&&(!customerId||d.customer?.id===customerId))};
 }
 export async function getRequest(id,api=admin) {
   const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name}}}",{id});
@@ -108,10 +113,9 @@ export async function getRequest(id,api=admin) {
 export function statusOf(d,now=Date.now()) {
   const r=recordOf(d);if(!r)return "Review required";
   if(d.order||d.status==="COMPLETED")return "Payment review";
-  if(r.status==="completed")return "Completed";
-  if(r.status==="confirmed"){
+  if(["confirmed","completed"].includes(r.status)){
     if(r.mode==="native"&&d.payment!==undefined&&(!d.payment?.order||d.payment.order.cancelledAt||d.payment.order.test||d.payment.order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(d.payment.order.netPaymentSet.shopMoney.amount)!==(r.nativeDepositCents||r.depositCents)-(r.nativeRefundedCents||0)))return "Payment review";
-    return "Confirmed";
+    return r.status==="completed"?"Completed":"Confirmed";
   }
   if(r.status==="payment_setup")return "Payment review";
   if(d.payment?.order)return "Payment review";
@@ -121,7 +125,7 @@ export function statusOf(d,now=Date.now()) {
   if(r.deadline&&Date.parse(r.deadline)<=now)return "Expiry review";
   return r.status==="awaiting_deposit"?"Awaiting deposit":"Awaiting review";
 }
-export async function createRequest(text,api=admin) {
+export async function createRequest(text,api=admin,options={}) {
   const p=parseIntake(text),shop=await shopInfo(api);
   if(shop.currencyCode!=="BDT")throw new Error("Only BDT requests are supported.");
   const existing=await api("query Duplicate($q:String!){draftOrders(first:10,query:$q){nodes{id tags record:metafield(namespace:\"custom\",key:\"aura_preorder_record\"){value}}}}",{q:"tag:"+p.reference});
@@ -132,11 +136,12 @@ export async function createRequest(text,api=admin) {
   const campaigns=await allCampaigns(api);
   const lines=p.items.map((i,index)=>{
     const v=variants[index],c=campaigns.find(c=>c.handle===v.campaign?.value);
-    if(!eligible(v)||!campaignOpen(c))throw new Error("A variant is not currently eligible for preorder: "+v.product.title+" / "+v.title);
+    if(!eligible(v)||!campaignOpen(c)||options.guest&&c.visibility==="private")throw new Error("A variant is not currently eligible for preorder: "+v.product.title+" / "+v.title);
     const price=cents(v.price),rate=resolveRate(v,c,settings);
     if(price<=0)throw new Error("A variant has no valid price.");
     return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,campaignId:c.id,limit:storage.boundedInt(safeDisplay(v).limit),arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
   });
+  if(new Set(lines.map(l=>l.campaignId)).size>23)throw Error("Limit each request to 23 campaigns.");
   const totalCents=lines.reduce((s,l)=>s+l.unitCents*l.quantity,0);
   const depositCents=lines.reduce((s,l)=>s+Math.round(l.unitCents*l.quantity*l.rate/100),0);
   const createdAt=new Date().toISOString();
@@ -144,9 +149,12 @@ export async function createRequest(text,api=admin) {
   await storage.claimRequest(api,r,createdAt);
   await storage.reserveCapacity(api,campaigns,lines,p.reference,p.email);
   const [firstName,...last]=p.name.split(/\s+/);
-  const input={email:p.email,shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,REQUEST_TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
+  const customerId=options.customerId;
+  if(customerId&&!/^gid:\/\/shopify\/Customer\/\d+$/.test(customerId))throw Error("Invalid customer ID.");
+  if(customerId){const {customer}=await api("query Customer($id:ID!){customer(id:$id){id email}}",{id:customerId});if(!customer||customer.email?.toLowerCase()!==p.email.toLowerCase())throw Error("Use the verified account email for account-linked preorders.");}
+  const input={email:p.email,...(customerId?{purchasingEntity:{customerId}}:{}),shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,REQUEST_TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
   const draft=mutation(await api("mutation CreateRequest($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name} userErrors{message field}}}",{input}),"draftOrderCreate").draftOrder;
-  await storage.linkRequest(api,r.reference,draft.id);return draft;
+  await storage.linkRequest(api,r.reference,draft.id,customerId);return draft;
 }
 export async function updateRecord(d,changes,action,api=admin,extraWrites=[]) {
   const r=recordOf(d);
@@ -188,10 +196,10 @@ export async function openNative(d,api=admin) {
   await updateRecord(d,{paymentDraftId:payment.id,status:exact?"awaiting_deposit":"payment_setup"},"Deposit invoice created"+(exact?"":" — amount mismatch, invoice blocked"),api);
   if(!exact)throw new Error("Native deposit-only invoice does not match the amount. Invoice NOT sent.");
 }
-export async function sendInvoice(d,api=admin) {
+export async function sendInvoice(d,api=admin,options={}) {
   d=await getRequest(d.id,api);const r=recordOf(d),payment=d.payment;
   if(d.order||!payment||payment.order||payment.status==="COMPLETED"||r.mode!=="native"||r.status!=="awaiting_deposit"||Date.parse(r.deadline)<=Date.now()||payment.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(payment.amountDueNowSet.shopMoney.amount)!==r.depositCents||payment.totalPriceSet.shopMoney.currencyCode!=="BDT"||cents(payment.totalPriceSet.shopMoney.amount)!==r.depositCents)throw new Error("Invoice cannot be sent safely.");
-  mutation(await api("mutation Invoice($id:ID!,$email:EmailInput!){draftOrderInvoiceSend(id:$id,email:$email){draftOrder{id invoiceSentAt} userErrors{message field}}}",{id:payment.id,email:{subject:"Aura preorder "+r.reference+" — deposit due",customMessage:"Complete your advance deposit before "+new Date(r.deadline).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})+" Bangladesh time. This is a deposit only, not an order for immediate dispatch. Remaining merchandise balance: "+format(r.totalCents-r.depositCents)+" plus approved delivery charges."}}),"draftOrderInvoiceSend");
+  mutation(await api("mutation Invoice($id:ID!,$email:EmailInput!){draftOrderInvoiceSend(id:$id,email:$email){draftOrder{id invoiceSentAt} userErrors{message field}}}",{id:payment.id,email:{subject:"Aura preorder "+r.reference+" — deposit due",customMessage:"Complete your advance deposit before "+new Date(r.deadline).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})+" Bangladesh time. This is a deposit only, not an order for immediate dispatch. Remaining merchandise balance: "+format(r.totalCents-r.depositCents)+" plus approved delivery charges."+(options.recoveryUrl?"\nView your preorder: "+options.recoveryUrl:"")}}),"draftOrderInvoiceSend");
 }
 export async function verifyManual(d,amount,reference) {
   d=await getRequest(d.id);const r=recordOf(d);const received=cents(amount);
