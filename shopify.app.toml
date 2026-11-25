@@ -81,3 +81,28 @@ type = "single_line_text_field"
 name = "Created"
 type = "date_time"
 required = true
+
+[metaobjects.app.campaign.fields.capacity]
+name = "Campaign capacity (0 = unlimited)"
+type = "number_integer"
+[metaobjects.app.campaign.fields.customer_limit]
+name = "Units per customer (0 = unlimited)"
+type = "number_integer"
+[metaobjects.app.campaign.fields.variant_limit]
+name = "Units per variant (0 = unlimited)"
+type = "number_integer"
+[metaobjects.app.campaign.fields.visibility]
+name = "Visibility"
+type = "single_line_text_field"
+[metaobjects.app.request_index]
+name = "Aura preorder reference index"
+access.admin = "merchant_read"
+access.storefront = "none"
+[metaobjects.app.request_index.fields.reference]
+name = "Reference"
+type = "single_line_text_field"
+required = true
+[metaobjects.app.request_index.fields.created_at]
+name = "Created"
+type = "date_time"
+required = true

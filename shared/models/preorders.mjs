@@ -1,3 +1,5 @@
+import * as storage from "./storage.mjs";
+import {remainingQuantity,payableTotal,netReceived,balanceDue,creditDue,procurementChange,cancelLine,financialEntry,completeRequest,progressOf} from "./lifecycle.mjs";
 export const TAG = "aura-preorder";
 export const PAYMENT_TAG = "aura-preorder-payment";
 export const REQUEST_TAG = "aura-preorder-request";
@@ -5,7 +7,7 @@ export const NS = "custom";
 export const RECORD = "aura_preorder_record";
 export const API_VERSION = "2026-07";
 const moneyFields = "shopMoney { amount currencyCode }";
-const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest }";
+const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
 const draftFields = "id name createdAt status invoiceSentAt tags email shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
 export async function admin(query, variables = {}) {
   const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
@@ -26,7 +28,7 @@ export function cents(value) {
   return result;
 }
 export const format = (n) => "৳"+(n/100).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
-export function rateOf(value) { const n=Number(value); if(!Number.isInteger(n)||n<1||n>99)throw new Error("Deposit must be 1–99%.");return n; }
+export function rateOf(value) { const n=Number(value); if(!Number.isInteger(n)||n<1||n>100)throw new Error("Deposit must be 1–100%.");return n; }
 export function eligible(v) {
   const state=(v?.fulfillment?.value || v?.product?.fulfillment?.value || "").trim().toLowerCase().replace(/[_ ]/g,"-");
   return ["pre-order","preorder"].includes(state) && v.product.status==="ACTIVE" && v.inventoryItem?.tracked===true && v.inventoryPolicy==="DENY" && Number.isInteger(v.inventoryQuantity) && v.inventoryQuantity<=0;
@@ -55,13 +57,22 @@ export async function shopInfo(api=admin) {return (await api("query Shop{shop { 
 export async function searchVariants(q,after=null) {
   return (await admin("query Products($q:String!,$after:String){productVariants(first:25,query:$q,after:$after){nodes{"+variantFields+"} pageInfo{hasNextPage endCursor}}}",{q,after})).productVariants;
 }
-export async function configureVariant(v,enabled,campaign) {
+export async function configureVariant(v,enabled,campaign,options={},api=admin) {
   if(enabled&&(!v.inventoryItem?.tracked||v.inventoryPolicy!=="DENY"||!Number.isInteger(v.inventoryQuantity)||v.inventoryQuantity>0||v.product.status!=="ACTIVE"))throw new Error("Use an active, tracked, zero-stock DENY variant before enabling preorder. No inventory changes were made.");
-  if(enabled&&!campaign)throw new Error("Select an active campaign.");
+  if(enabled&&!campaign)throw new Error("Select a campaign.");
+  const c=enabled?(await allCampaigns(api)).find(c=>c.handle===campaign):null;
+  if(enabled&&(!c||c.state==="closed"))throw Error("Select an existing non-closed campaign.");
+  const override=options.rate===undefined?(v.rate?.value||"0"):String(options.rate||"0");
+  if(override!=="0")rateOf(override);
+  const limit=storage.boundedInt(options.limit??(safeDisplay(v).limit||0));
+  const cfg=enabled?{campaign:c.handle,state:c.state,opensAt:c.opens_at,closesAt:c.closes_at,arrival:c.arrival,rate:resolveRate({...v,rate:{value:override}},c,await storage.getSettings(api)),limit}:null;
   if(!enabled&&(!["pre-order","preorder"].includes(v.fulfillment?.value)||!v.campaign?.value||v.campaign.value==="none"))throw new Error("This variant was not explicitly configured for preorder.");
   const fields=[{ownerId:v.id,namespace:NS,key:"fulfillment_type",type:"single_line_text_field",value:enabled?"pre-order":"temporarily-unavailable",compareDigest:v.fulfillment?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_campaign",type:"single_line_text_field",value:enabled?campaign:"none",compareDigest:v.campaign?.compareDigest??null}];
-  mutation(await admin("mutation Configure($input:[MetafieldsSetInput!]!){metafieldsSet(metafields:$input){metafields{id} userErrors{message field}}}",{input:fields}),"metafieldsSet");
+  fields.push({ownerId:v.id,namespace:NS,key:"aura_preorder_display",type:"json",value:JSON.stringify(cfg||{state:"closed"}),compareDigest:v.display?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:override,compareDigest:v.rate?.compareDigest??null});
+  await storage.atomicWrite(api,fields);
 }
+export function safeDisplay(v){try{return JSON.parse(v.display?.value||"{}")||{};}catch{return {};}}
+export function resolveRate(v,c,settings){return rateOf(Number(v.rate?.value)||Number(v.productRate?.rate?.value)||Number(c.rate)||settings.defaultRate);}
 export async function listCampaigns(after=null, api=admin) {
   const {metaobjects}=await api("query Campaigns($after:String){metaobjects(type:\"$app:campaign\",first:50,after:$after){nodes{id handle fields{key value}} pageInfo{hasNextPage endCursor}}}",{after});
   return {...metaobjects,nodes:metaobjects.nodes.map(n=>({id:n.id,handle:n.handle,...Object.fromEntries(n.fields.map(f=>[f.key,f.value]))}))};
@@ -71,10 +82,10 @@ export async function allCampaigns(api=admin) {
 }
 export function campaignOpen(c,now=Date.now()) {return c?.state==="active"&&Date.parse(c.opens_at)<=now&&now<Date.parse(c.closes_at);}
 export async function saveCampaign(c) {
-  const rate=rateOf(c.rate);
+  const rate=Number(c.rate||0);if(rate)rateOf(rate);
   if(!c.name?.trim()||!Number.isFinite(Date.parse(c.opens_at))||!Number.isFinite(Date.parse(c.closes_at))||Date.parse(c.opens_at)>=Date.parse(c.closes_at)||!["draft","active","closed"].includes(c.state))throw new Error("Campaign name, valid dates and status are required.");
   if(!c.arrival?.trim())throw new Error("Add an approved arrival estimate.");
-  const fields=Object.entries({name:c.name.trim(),opens_at:new Date(c.opens_at).toISOString(),closes_at:new Date(c.closes_at).toISOString(),arrival:c.arrival.trim(),rate:String(rate),state:c.state,terms:c.terms?.trim()||"",preapproved:String(c.preapproved===true||c.preapproved==="true")}).map(([key,value])=>({key,value}));
+  const fields=Object.entries({name:c.name.trim(),opens_at:new Date(c.opens_at).toISOString(),closes_at:new Date(c.closes_at).toISOString(),arrival:c.arrival.trim(),rate:String(rate),state:c.state,terms:c.terms?.trim()||"",preapproved:String(c.preapproved===true||c.preapproved==="true"),capacity:String(storage.boundedInt(c.capacity)),customer_limit:String(storage.boundedInt(c.customer_limit)),variant_limit:String(storage.boundedInt(c.variant_limit)),visibility:c.visibility==="private"?"private":"public"}).map(([key,value])=>({key,value}));
   if(c.id)return mutation(await admin("mutation EditCampaign($id:ID!,$input:MetaobjectUpdateInput!){metaobjectUpdate(id:$id,metaobject:$input){metaobject{id} userErrors{message field}}}",{id:c.id,input:{fields}}),"metaobjectUpdate").metaobject;
   return mutation(await admin("mutation NewCampaign($input:MetaobjectCreateInput!){metaobjectCreate(metaobject:$input){metaobject{id} userErrors{message field}}}",{input:{type:"$app:campaign",fields}}),"metaobjectCreate").metaobject;
 }
@@ -97,8 +108,9 @@ export async function getRequest(id,api=admin) {
 export function statusOf(d,now=Date.now()) {
   const r=recordOf(d);if(!r)return "Review required";
   if(d.order||d.status==="COMPLETED")return "Payment review";
+  if(r.status==="completed")return "Completed";
   if(r.status==="confirmed"){
-    if(r.mode==="native"&&d.payment!==undefined&&(!d.payment?.order||d.payment.order.cancelledAt||d.payment.order.test||d.payment.order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(d.payment.order.netPaymentSet.shopMoney.amount)<r.depositCents))return "Payment review";
+    if(r.mode==="native"&&d.payment!==undefined&&(!d.payment?.order||d.payment.order.cancelledAt||d.payment.order.test||d.payment.order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(d.payment.order.netPaymentSet.shopMoney.amount)!==(r.nativeDepositCents||r.depositCents)-(r.nativeRefundedCents||0)))return "Payment review";
     return "Confirmed";
   }
   if(r.status==="payment_setup")return "Payment review";
@@ -115,27 +127,34 @@ export async function createRequest(text,api=admin) {
   const existing=await api("query Duplicate($q:String!){draftOrders(first:10,query:$q){nodes{id tags record:metafield(namespace:\"custom\",key:\"aura_preorder_record\"){value}}}}",{q:"tag:"+p.reference});
   const found=existing.draftOrders.nodes.find(d=>d.tags.includes(TAG)&&d.tags.includes(p.reference));
   if(found)throw new Error("Request already exists; refresh the worklist instead of creating a duplicate.");
+  const settings=await storage.getSettings(api);if(p.items.length>settings.maxPerRequest)throw Error("Too many variants for the current request limit.");
   const variants=await getVariants(p.items.map(i=>i.variantId),api);
   const campaigns=await allCampaigns(api);
   const lines=p.items.map((i,index)=>{
     const v=variants[index],c=campaigns.find(c=>c.handle===v.campaign?.value);
     if(!eligible(v)||!campaignOpen(c))throw new Error("A variant is not currently eligible for preorder: "+v.product.title+" / "+v.title);
-    const price=cents(v.price),rate=rateOf(c.rate);
+    const price=cents(v.price),rate=resolveRate(v,c,settings);
     if(price<=0)throw new Error("A variant has no valid price.");
-    return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
+    return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,campaignId:c.id,limit:storage.boundedInt(safeDisplay(v).limit),arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
   });
   const totalCents=lines.reduce((s,l)=>s+l.unitCents*l.quantity,0);
   const depositCents=lines.reduce((s,l)=>s+Math.round(l.unitCents*l.quantity*l.rate/100),0);
-  const r={version:1,reference:p.reference,items:lines,totalCents,depositCents,receivedCents:0,status:"review",deadline:null,exportedAt:null,events:[{action:"Request received",at:new Date().toISOString()}]};
+  const createdAt=new Date().toISOString();
+  const r={version:1,reference:p.reference,items:lines,totalCents,depositCents,receivedCents:0,refundedCents:0,status:"review",deadline:null,exportedAt:null,procurementRevision:0,ledger:[],events:[{action:"Request received",at:createdAt}]};
+  await storage.claimRequest(api,r,createdAt);
+  await storage.reserveCapacity(api,campaigns,lines,p.reference,p.email);
   const [firstName,...last]=p.name.split(/\s+/);
   const input={email:p.email,shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,REQUEST_TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
-  return mutation(await api("mutation CreateRequest($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name} userErrors{message field}}}",{input}),"draftOrderCreate").draftOrder;
+  const draft=mutation(await api("mutation CreateRequest($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name} userErrors{message field}}}",{input}),"draftOrderCreate").draftOrder;
+  await storage.linkRequest(api,r.reference,draft.id);return draft;
 }
-export async function updateRecord(d,changes,action,api=admin) {
+export async function updateRecord(d,changes,action,api=admin,extraWrites=[]) {
   const r=recordOf(d);
   if(!r)throw new Error("No preorder record.");
-  const next={...r,...changes,events:[...r.events.slice(-49),{action,at:new Date().toISOString()}]};
-  mutation(await api("mutation Save($input:[MetafieldsSetInput!]!){metafieldsSet(metafields:$input){metafields{id} userErrors{message field}}}",{input:[{ownerId:d.id,namespace:NS,key:RECORD,type:"json",value:JSON.stringify(next),compareDigest:d.record.compareDigest??null}]}),"metafieldsSet");
+  if(r.events.length>=500)throw Error("Activity history is full; reconcile/archive before updating.");
+  const next={...r,...changes,events:[...r.events,{action,at:new Date().toISOString()}]};
+  const durable=await storage.recordWrite(api,d,next);
+  await storage.atomicWrite(api,[{ownerId:d.id,namespace:NS,key:RECORD,type:"json",value:JSON.stringify(next),compareDigest:d.record.compareDigest??null},durable,...extraWrites]);
   return next;
 }
 export async function openManual(d,reason="") {
@@ -188,18 +207,23 @@ export function settledOnTime(order,r) {
 export async function reconcileNative(d,api=admin) {
   d=await getRequest(d.id,api);const r=recordOf(d),order=d.payment?.order;
   if(d.order||r.mode!=="native"||!["awaiting_deposit","expiry_review"].includes(r.status)||!settledOnTime(order,r))throw new Error("No exact, on-time verified deposit transaction. Review gateway settlement or refund manually.");
-  await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id},"Shopify deposit-only order verified; merchandise request remains separate",api);
+  await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id,nativeDepositCents:r.depositCents},"Shopify deposit-only order verified; merchandise request remains separate",api);
 }
 export async function closeRequest(d,status,reason) {
   d=await getRequest(d.id);const r=recordOf(d);
   if(!["expired","cancelled"].includes(status)||!reason.trim()||d.order||d.status==="COMPLETED"||r.status==="confirmed"||["expired","cancelled"].includes(r.status)||r.receivedCents>0||r.mode==="native"||d.invoiceSentAt||status==="expired"&&(!r.deadline||Date.parse(r.deadline)>Date.now()))throw new Error("Cannot close an active invoice, paid request or unexpired request. Reconcile in Shopify first.");
-  await updateRecord(d,{status,closeReason:reason.trim().slice(0,250)},"Request "+status);
+  await updateRecord(d,{status,closeReason:reason.trim().slice(0,250)},"Request "+status,admin,await storage.capacityReleaseWrites(admin,r,[]));
 }
+export async function changeProcurement(id,line,ordered,received,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");return updateRecord(d,procurementChange(r,line,ordered,received,reason),"Procurement quantities updated",api);}
+export async function cancelItem(id,line,quantity,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");const changes=cancelLine(r,line,quantity,reason);return updateRecord(d,changes,"Uncommitted units cancelled; review outstanding refund",api,await storage.capacityReleaseWrites(api,r,changes.items));}
+export async function recordSettlement(id,input,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");if(input.kind==="refund"&&r.mode==="native"){const t=d.payment?.order?.transactions?.find(t=>t.id===input.reference);if(!t||t.test||t.status!=="SUCCESS"||t.kind!=="REFUND"||t.amountSet?.shopMoney?.currencyCode!=="BDT"||cents(t.amountSet.shopMoney.amount)!==cents(input.amount))throw Error("Provide the exact successful native Shopify refund transaction ID and amount.");input={...input,source:"shopify"};}else input={...input,source:"manual"};return updateRecord(d,financialEntry(r,input),"Verified "+input.kind+" recorded; no new charge/refund initiated",api);}
+export async function finishRequest(id,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order||statusOf(d)!=="Confirmed")throw Error("Reconcile payment before closing.");return updateRecord(d,completeRequest(r,reason),"Manual handoff and final settlement completed",api);}
+export async function finalizeExpiry(id,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order||d.payment?.order||r.status!=="expiry_review"||!r.deadline||Date.parse(r.deadline)>Date.now()||r.receivedCents||!reason?.trim()||r.mode==="native"&&(!r.invoiceClosedAt||d.payment))throw Error("Verify payment and invoice closure before final expiry.");return updateRecord(d,{status:"expired",closeReason:reason.trim().slice(0,250)},"Expiry reconciled",api,await storage.capacityReleaseWrites(api,r,[]));}
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
 export function exportRows(drafts) {
-  const rows=[["Reference","Line key","Designer","SKU","Variant","Product","Quantity","Unit BDT","Line BDT","Request deposit BDT","Request received BDT","Request balance BDT","Campaign","Arrival","Confirmation date"]];
-  for(const d of drafts){const r=recordOf(d);if(!r||r.status!=="confirmed"||!r.confirmedAt||r.receivedCents<r.depositCents||d.order||d.status==="COMPLETED"||statusOf(d)!=="Confirmed")continue;
-    for(const [index,l] of r.items.entries())rows.push([r.reference,r.reference+"-"+(index+1),l.vendor,l.sku,l.variant,l.title,l.quantity,(l.unitCents/100).toFixed(2),(l.unitCents*l.quantity/100).toFixed(2),...(index===0?[(r.depositCents/100).toFixed(2),(r.receivedCents/100).toFixed(2),((r.totalCents-r.receivedCents)/100).toFixed(2)]:["","",""]),l.campaign,l.arrival,r.confirmedAt]);
+  const rows=[["Reference","Line key","Designer","SKU","Variant","Product","Quantity","Unit BDT","Line BDT","Request deposit BDT","Request received BDT","Request balance BDT","Campaign","Arrival","Confirmation date","Revision","Ordered","Received","Cancelled"]];
+  for(const d of drafts){const r=recordOf(d);if(!r||!["confirmed","completed"].includes(r.status)||!r.confirmedAt||r.receivedCents<r.depositCents||d.order||d.status==="COMPLETED"||!["Confirmed","Completed"].includes(statusOf(d)))continue;
+    for(const [index,l] of r.items.entries())rows.push([r.reference,r.reference+"-"+(index+1),l.vendor,l.sku,l.variant,l.title,remainingQuantity(l),(l.unitCents/100).toFixed(2),(l.unitCents*remainingQuantity(l)/100).toFixed(2),...(index===0?[(r.depositCents/100).toFixed(2),(netReceived(r)/100).toFixed(2),(balanceDue(r)/100).toFixed(2)]:["","",""]),l.campaign,l.arrival,r.confirmedAt,r.procurementRevision||0,l.orderedQuantity||0,l.receivedQuantity||0,l.cancelledQuantity||0]);
   }
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");
 }
