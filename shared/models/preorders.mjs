@@ -102,7 +102,8 @@ export function statusOf(d,now=Date.now()) {
     return "Confirmed";
   }
   if(r.status==="payment_setup")return "Payment review";
-  if(d.payment?.order||r.status==="expiry_review")return "Payment review";
+  if(d.payment?.order)return "Payment review";
+  if(r.status==="expiry_review")return "Expiry review";
   if(r.status==="cancelled")return "Cancelled";
   if(r.status==="expired")return "Expired";
   if(r.deadline&&Date.parse(r.deadline)<=now)return "Expiry review";
@@ -186,12 +187,12 @@ export function settledOnTime(order,r) {
 }
 export async function reconcileNative(d,api=admin) {
   d=await getRequest(d.id,api);const r=recordOf(d),order=d.payment?.order;
-  if(d.order||r.mode!=="native"||r.status!=="awaiting_deposit"||!settledOnTime(order,r))throw new Error("No exact, on-time verified deposit transaction. Review gateway settlement or refund manually.");
+  if(d.order||r.mode!=="native"||!["awaiting_deposit","expiry_review"].includes(r.status)||!settledOnTime(order,r))throw new Error("No exact, on-time verified deposit transaction. Review gateway settlement or refund manually.");
   await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id},"Shopify deposit-only order verified; merchandise request remains separate",api);
 }
 export async function closeRequest(d,status,reason) {
   d=await getRequest(d.id);const r=recordOf(d);
-  if(!["expired","cancelled"].includes(status)||!reason.trim()||d.order||d.status==="COMPLETED"||r.status==="confirmed"||r.receivedCents>0||r.mode==="native"||d.invoiceSentAt||status==="expired"&&(!r.deadline||Date.parse(r.deadline)>Date.now()))throw new Error("Cannot close an active invoice, paid request or unexpired request. Reconcile in Shopify first.");
+  if(!["expired","cancelled"].includes(status)||!reason.trim()||d.order||d.status==="COMPLETED"||r.status==="confirmed"||["expired","cancelled"].includes(r.status)||r.receivedCents>0||r.mode==="native"||d.invoiceSentAt||status==="expired"&&(!r.deadline||Date.parse(r.deadline)>Date.now()))throw new Error("Cannot close an active invoice, paid request or unexpired request. Reconcile in Shopify first.");
   await updateRecord(d,{status,closeReason:reason.trim().slice(0,250)},"Request "+status);
 }
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}

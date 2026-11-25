@@ -62,7 +62,7 @@ function exportData(r){
 export async function tick(api,id,{expireInvoices=false}={}){
   let d=await getRequest(id,api),r=recordOf(d);
   if(d.order||d.status==="COMPLETED")return {status:"Payment review",rows:[]};
-  if(r.status==="awaiting_deposit"&&r.mode==="native"&&settledOnTime(d.payment?.order,r)){await reconcileNative(d,api);d=await getRequest(id,api);r=recordOf(d);}
+  if(["awaiting_deposit","expiry_review"].includes(r.status)&&r.mode==="native"&&settledOnTime(d.payment?.order,r)){await reconcileNative(d,api);d=await getRequest(id,api);r=recordOf(d);}
   if(r.status==="confirmed")return {status:statusOf(d),rows:!r.exportedAt&&statusOf(d)==="Confirmed"?exportData(r):[]};
   if(r.status!=="awaiting_deposit"||d.payment?.order)return {status:statusOf(d),rows:[]};
   const stage=dueStage(r);
@@ -72,7 +72,9 @@ export async function tick(api,id,{expireInvoices=false}={}){
     if(expireInvoices&&r.mode==="native"&&r.paymentDraftId){
       d=await getRequest(id,api);r=recordOf(d);
       if(d.payment&&!d.payment.order&&d.payment.status!=="COMPLETED"){
-        mutation(await api("mutation RemoveUnpaidInvoice($input:DraftOrderDeleteInput!){draftOrderDelete(input:$input){deletedId userErrors{message field}}}",{input:{id:d.payment.id}}),"draftOrderDelete");
+        const removedId=d.payment.id;
+        const removed=mutation(await api("mutation RemoveUnpaidInvoice($input:DraftOrderDeleteInput!){draftOrderDelete(input:$input){deletedId userErrors{message field}}}",{input:{id:removedId}}),"draftOrderDelete");
+        if(removed.deletedId!==removedId)throw new Error("Invoice deletion not verified; review required.");
         d=await getRequest(id,api);
         await updateRecord(d,{invoiceClosedAt:new Date().toISOString()},"Unpaid deposit invoice removed; verify no late settlement before final expiry",api);
       }
