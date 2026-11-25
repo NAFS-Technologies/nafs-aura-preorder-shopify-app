@@ -33,22 +33,22 @@ function DefaultsSection({resource,onEdit}){
 function SettingsModal({title,children,onClose,onSave,disabled=false,saveLabel='Save',task}){
  const modal=useRef(null);
  useEffect(()=>{modal.current?.showOverlay?.();},[]);
- const close=()=>{modal.current?.hideOverlay?.();onClose();};
- const submit=()=>task.run(async()=>{await onSave();close();});
- const submitEvent=e=>{e?.preventDefault?.();if(disabled||task.busy)return;const result=submit();e?.waitUntil?.(result);return result;};
- return <s-modal ref={modal} heading={title} onAfterhide={onClose}><s-form onSubmit={submitEvent}><s-stack gap="base"><ErrorBanner error={task.error}/>{children}</s-stack></s-form><Button slot="primary-action" primary busy={task.busy} disabled={disabled} onClick={submit}>{saveLabel}</Button><Button slot="secondary-actions" disabled={task.busy} onClick={close}>Cancel</Button></s-modal>;
+ const close=()=>{if(modal.current?.hideOverlay)modal.current.hideOverlay();else onClose();};
+ const submit=(propagate=false)=>task.run(async()=>{await onSave();close();},{propagate});
+ const submitEvent=e=>{e?.preventDefault?.();if(disabled||task.busy)return;const result=submit(true);e?.waitUntil?.(result);return result;};
+ return <s-modal ref={modal} heading={title} onAfterhide={onClose}><s-form onSubmit={submitEvent}><s-stack gap="base"><ErrorBanner error={task.error}/>{children}</s-stack></s-form><Button slot="primary-action" primary busy={task.busy} disabled={disabled} onClick={()=>submit()}>{saveLabel}</Button><Button slot="secondary-actions" disabled={task.busy} onClick={close}>Cancel</Button></s-modal>;
 }
 function GeneralEdit({initial,onClose,onSaved}){
- const [values,setValues]=useState(()=>generalValues(initial)),[attempted,setAttempted]=useState(false),task=useTask();
- const errors=validateGeneral(values),dirty=!sameValues(values,generalValues(initial),DEFAULT_FIELDS);
- const save=async()=>{setAttempted(true);if(Object.keys(errors).length)throw Error('Review the highlighted fields.');const next=await v.saveSettingsGroup('general',values,initial);onSaved(next);toast('Preorder defaults saved');};
+ const [snapshot]=useState(()=>({...initial})),[values,setValues]=useState(()=>generalValues(snapshot)),[attempted,setAttempted]=useState(false),task=useTask();
+ const errors=validateGeneral(values),dirty=!sameValues(values,generalValues(snapshot),DEFAULT_FIELDS);
+ const save=async()=>{setAttempted(true);if(Object.keys(errors).length)throw Error('Review the highlighted fields.');const next=await v.saveSettingsGroup('general',values,snapshot);onSaved(next);toast('Preorder defaults saved');};
  return <SettingsModal title="Edit preorder defaults" task={task} onClose={onClose} onSave={save} disabled={!dirty}>
  <s-stack gap="base"><s-number-field label="Advance payment" name="defaultRate" min={1} max={99} step={1} suffix="%" required value={values.defaultRate} error={attempted?errors.defaultRate:undefined} onInput={e=>setValues(old=>({...old,defaultRate:e.currentTarget.value}))}/><Select label="Remaining balance due after checkout" name="dueInDays" value={values.dueInDays} onChange={x=>setValues(old=>({...old,dueInDays:x}))} options={PAYMENT_DAYS.map(n=>({value:String(n),label:n+' days'}))}/><s-text color="subdued">Existing orders keep their payment terms. Changing defaults requires checkout verification again.</s-text></s-stack>
  </SettingsModal>;
 }
 function GeneralContent({resource}){
  const [edit,setEdit]=useState(false);
- return <><DefaultsSection resource={resource} onEdit={()=>setEdit(true)}/>{edit&&resource.data?<GeneralEdit initial={resource.data} onClose={()=>setEdit(false)} onSaved={()=>{setEdit(false);resource.reload();}}/>:null}</>;
+ return <><DefaultsSection resource={resource} onEdit={()=>setEdit(true)}/>{edit&&resource.data?<GeneralEdit initial={resource.data} onClose={()=>setEdit(false)} onSaved={()=>resource.reload()}/>:null}</>;
 }
 function PaymentOverview({resource}){
  const s=resource.data;
@@ -66,10 +66,10 @@ export function GeneralV2(){
  return <s-page heading="General" inlineSize="small"><s-link slot="breadcrumb-actions" href="/settings">Settings</s-link><SettingsTitle>General</SettingsTitle><GeneralContent resource={res}/></s-page>;
 }
 function PaymentEdit({initial,onClose,onSaved}){
- const [values,setValues]=useState(()=>checkoutValues(initial)),task=useTask(),publications=useReadList(loadPublications,'store-publications'),dirty=!sameValues(values,checkoutValues(initial),CHECKOUT_FIELDS);
+ const [snapshot]=useState(()=>({...initial})),[values,setValues]=useState(()=>checkoutValues(snapshot)),task=useTask(),publications=useReadList(loadPublications,'store-publications'),dirty=!sameValues(values,checkoutValues(snapshot),CHECKOUT_FIELDS);
  const options=[{value:'',label:'Select Online Store'},...(publications.data||[]).map(p=>({value:p.id,label:'Online Store'}))];
  if(values.publicationId&&!options.some(x=>x.value===values.publicationId))options.push({value:values.publicationId,label:'Previously selected publication'});
- const save=async()=>{await v.saveSettingsGroup('payments',values,initial);onSaved();toast('Payment settings saved');};
+ const save=async()=>{await v.saveSettingsGroup('payments',values,snapshot);onSaved();toast('Payment settings saved');};
  return <SettingsModal title="Edit checkout settings" task={task} onClose={onClose} onSave={save} disabled={!dirty||publications.loading||!!publications.error}>
  <s-stack gap="base"><Select label="Payment provider" name="provider" value={values.provider} onChange={x=>setValues(old=>({...old,provider:x}))} options={PAYMENT_PROVIDERS}/><s-text color="subdued">Select the eligible provider already configured in Shopify. This does not install or activate a gateway.</s-text><Select label="Sales channel" name="publicationId" value={values.publicationId} onChange={x=>setValues(old=>({...old,publicationId:x}))} options={options}/><ReadState resource={publications} label="Loading sales channels"/><s-text color="subdued">Changes reset checkout approval.</s-text></s-stack>
  </SettingsModal>;
@@ -81,15 +81,15 @@ const ACCEPTANCE=[
  ['orders','Order tagging, campaign closure and export were tested.']
 ];
 function ApproveModal({initial,onClose,onSaved}){
- const task=useTask(),[checked,setChecked]=useState({}),all=ACCEPTANCE.every(([id])=>checked[id]===true);
- return <SettingsModal title="Verify checkout" task={task} onClose={onClose} onSave={async()=>{await v.approveCheckout(all,initial);onSaved();toast('Checkout approval recorded');}} disabled={!all} saveLabel="Approve">
+ const [snapshot]=useState(()=>({...initial})),task=useTask(),[checked,setChecked]=useState({}),all=ACCEPTANCE.every(([id])=>checked[id]===true);
+ return <SettingsModal title="Verify checkout" task={task} onClose={onClose} onSave={async()=>{await v.approveCheckout(all,snapshot);onSaved();toast('Checkout approval recorded');}} disabled={!all} saveLabel="Approve">
  <s-paragraph>Confirm only after testing the actual store and payment provider. This records your verification; it does not activate a payment provider.</s-paragraph>{ACCEPTANCE.map(([id,label])=><Check key={id} name={id} label={label} checked={!!checked[id]} onChange={x=>setChecked(old=>({...old,[id]:x}))}/>)}
  </SettingsModal>;
 }
 export function PaymentsV2(){
  const res=useReadList(loadSettings,'store-settings'),readiness=useReadList(loadReadiness,'store-checkout-readiness'),[modal,setModal]=useState(null),data=res.data,check=readiness.data,state=setupLabel(data||{},readiness.error||readiness.loading?null:check),busy=res.loading||readiness.loading;
  const refresh=()=>{res.reload();readiness.reload();};
- const afterSave=()=>{setModal(null);refresh();};
+ const afterSave=()=>refresh();
  return <s-page heading="Payments" inlineSize="small"><s-link slot="breadcrumb-actions" href="/settings">Settings</s-link><SettingsTitle>Payments</SettingsTitle>
  <s-stack gap="large"><s-section heading="Payment providers" subheading="Choose a supported Shopify provider for deferred preorder payments.">
  <Button slot="secondary-actions" href={nativePayments}>Manage in Shopify</Button>
