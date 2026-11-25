@@ -285,12 +285,13 @@ export async function getIndexedVariants(ids,api=admin){
  return rows;
 }
 const indexState=async api=>storage.readPrivate(api,[CATALOG_KEY]);
+const temporaryCatalog=new WeakMap();
 export async function reconcileCatalogIndex(api=admin,{onProgress,allowUnpersisted=false}={}){
  const p=await indexState(api);
  const variants=(await configuredVariants(api,{onProgress})).filter(isConfigured),ids=[...new Set(variants.map(v=>v.id))],assignments=Object.fromEntries(variants.map(v=>[v.id,v.campaign?.value&&v.campaign.value!=="none"?v.campaign.value:null]));
  const now=new Date().toISOString(),index={version:1,complete:true,ids,assignments,builtAt:now,updatedAt:now};
- try{await storage.atomicWrite(api,[storage.privateWrite(p.owner,p.fields[0],index)]);return {variants,indexed:true,index,builtAt:now,warning:null};}
- catch(e){if(!allowUnpersisted)throw e;return {variants,indexed:false,index,builtAt:now,warning:"The catalog was read, but its lookup could not be saved. Reconcile the catalog to improve subsequent loads."};}
+ try{await storage.atomicWrite(api,[storage.privateWrite(p.owner,p.fields[0],index)]);temporaryCatalog.delete(api);return {variants,indexed:true,index,builtAt:now,warning:null};}
+ catch(e){if(!allowUnpersisted)throw e;const result={variants,indexed:false,index,builtAt:now,warning:"The catalog was read, but its lookup could not be saved. Reconcile the catalog to improve subsequent loads."};temporaryCatalog.set(api,{result,at:Date.now()});return result;}
 }
 export async function catalogIndexInfo(api=admin){const {fields}=await indexState(api),index=fields[0].value;return catalogIndexValid(index)?index:null;}
 // An existing merchant is bootstrapped automatically on the first catalog visit. The only write
@@ -298,13 +299,13 @@ export async function catalogIndexInfo(api=admin){const {fields}=await indexStat
 // through CAS; if saving the index fails, the freshly scanned variants are still displayed.
 export async function catalogPage(after=null,api=admin,{campaign="",onProgress}={}){
  let index=await catalogIndexInfo(api),scanned=null,indexed=!!index,warning=null;
- if(!index){const result=await reconcileCatalogIndex(api,{onProgress,allowUnpersisted:true});index=result.index;scanned=result.variants;indexed=result.indexed;warning=result.warning;}
- const offset=after===null?0:Number(after);if(!Number.isSafeInteger(offset)||offset<0)throw Error("Invalid catalog cursor.");
+ if(!index){const previous=temporaryCatalog.get(api);const result=after&&previous&&Date.now()-previous.at<60000?previous.result:await reconcileCatalogIndex(api,{onProgress,allowUnpersisted:true});index=result.index;scanned=result.variants;indexed=result.indexed;warning=result.warning;}
+ const parts=after===null?[]:String(after).split("|"),offset=after===null?0:Number(parts[1]);if(after!==null&&parts[0]!==index.updatedAt)throw Error("The catalog changed. Refresh to continue.");if(!Number.isSafeInteger(offset)||offset<0)throw Error("Invalid catalog cursor.");
  const ids=index.ids.filter(id=>!campaign||index.assignments[id]===campaign);
  const selected=ids.slice(offset,offset+25);
  const variants=(scanned?selected.flatMap(id=>{const v=scanned.find(x=>x.id===id);return v?[v]:[];}):await getIndexedVariants(selected,api)).filter(v=>!campaign||v.campaign?.value===campaign);
  const next=offset+selected.length;
- return {nodes:variants,pageInfo:{hasNextPage:next<ids.length,endCursor:next<ids.length?String(next):null},indexed,builtAt:index.builtAt,total:ids.length,missing:selected.length-variants.length,warning};
+ return {nodes:variants,pageInfo:{hasNextPage:next<ids.length,endCursor:next<ids.length?index.updatedAt+"|"+next:null},indexed,builtAt:index.builtAt,total:ids.length,missing:selected.length-variants.length,warning};
 }
 export async function readConfiguredCatalog(api=admin){const index=await catalogIndexInfo(api);if(!index)return {variants:[],indexed:false,builtAt:null,missing:0};const variants=await getIndexedVariants(index.ids,api);return {variants,indexed:true,builtAt:index.builtAt,missing:index.ids.length-variants.length};}
 export async function campaignVariantsForDisplay(handle,api=admin){const index=await catalogIndexInfo(api);if(!index)return {indexed:false,count:null};return {indexed:true,count:index.ids.filter(id=>index.assignments[id]===handle).length};}
@@ -317,6 +318,8 @@ export async function procurementPage(after=null,api=admin){
   const result=await api('query PaymentSummaries($ids:[ID!]!){nodes(ids:$ids){... on DraftOrder{id tags status order{id name cancelledAt test displayFinancialStatus netPaymentSet{shopMoney{amount currencyCode}}}}}}',{ids});
   for(const payment of result.nodes)if(payment?.id)payments.set(payment.id,payment);
  }
+ const missing=candidates.filter(d=>{const r=recordOf(d);return r.mode==="native"&&r.paymentDraftId&&!payments.has(r.paymentDraftId);});
+ for(let i=0;i<missing.length;i+=5){const batch=missing.slice(i,i+5),variables=Object.fromEntries(batch.map((d,j)=>["q"+j,"tag:"+PAYMENT_TAG+" tag:"+recordOf(d).reference]));const defs=batch.map((_,j)=>"$q"+j+":String!").join(",");const fields=batch.map((_,j)=>"p"+j+":orders(first:10,query:$q"+j+"){nodes{id name tags cancelledAt test displayFinancialStatus customAttributes{key value} netPaymentSet{shopMoney{amount currencyCode}}}}").join(" ");const response=await api("query MissingDepositSummaries("+defs+"){"+fields+"}",variables);for(const [j,d] of batch.entries()){const r=recordOf(d),matches=(response["p"+j]?.nodes||[]).filter(o=>o.tags.includes(PAYMENT_TAG)&&o.tags.includes(r.reference)&&o.customAttributes.some(a=>a.key==="Aura request draft"&&a.value===d.id));if(matches.length===1)payments.set(r.paymentDraftId,{id:r.paymentDraftId,tags:[PAYMENT_TAG,r.reference],status:"COMPLETED",order:matches[0]});}}
  const records=[],failures=[];
  for(const draft of candidates){const r=recordOf(draft);let d=draft;
   if(r.mode==="native"){const payment=payments.get(r.paymentDraftId);if(!payment||!payment.tags.includes(PAYMENT_TAG)||!payment.tags.includes(r.reference)){failures.push(r.reference);continue;}d={...draft,payment};}
