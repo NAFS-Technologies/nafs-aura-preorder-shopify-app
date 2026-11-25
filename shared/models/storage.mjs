@@ -122,3 +122,5 @@ export async function repairLink(api,d){
   if(p.snapshot.draftId&&p.snapshot.draftId!==d.id||!same(p.snapshot.record,record))throw Error("Private record and draft differ; no overwrite performed.");
   if(!p.snapshot.draftId)await linkRequest(api,record.reference,d.id,d.customer?.id);
 }
+
+export async function transactionWrite(api,reference,source,request){const ref=String(reference||"").trim().slice(0,250);if(!ref)throw Error("Settlement reference is required.");const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(source+"\n"+ref));const key="pay_"+Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("").slice(0,60);const p=await readPrivate(api,[key]);if(p.fields[0].value)throw Error("Settlement reference already recorded. Reconcile the existing entry.");return privateWrite(p.owner,p.fields[0],{request,source,recordedAt:new Date().toISOString()});}

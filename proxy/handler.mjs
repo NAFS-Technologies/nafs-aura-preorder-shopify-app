@@ -55,10 +55,11 @@ export function makeToken(secret,scope,parts,expires){return String(expires)+"."
 export function verifyToken(secret,scope,parts,token,now=Date.now()){if(typeof token!=="string"||!/^\d{13}\.[a-f0-9]{64}$/.test(token))return false;const expires=Number(token.split(".")[0]);return expires>now&&expires-now<=31*86400000&&equal(token,makeToken(secret,scope,parts,expires));}
 function recoveryUrl(origin,shop,secret,r,now=Date.now()){if(!origin)return undefined;const u=new URL("/pages/my-preorders",origin);if(u.protocol!=="https:")return undefined;u.hash="aura-request="+r.reference+"&access="+makeToken(secret,"recovery",[shop,r.reference],now+30*86400000);return u.href;}
 export function dueStage(r,now=Date.now()){
-  if(r.status!=="awaiting_deposit"||!r.deadline||r.customerCancellationRequestedAt)return null;
+  if(r.status!=="awaiting_deposit"||!r.deadline)return null;
   const end=Date.parse(r.deadline),elapsed=now-(end-86400000);
   if(!Number.isFinite(end))return null;
   if(now>=end)return "expiry";
+  if(r.customerCancellationRequestedAt)return null;
   if(elapsed>=21*3600000&&!r.reminder21)return "reminder21";
   if(elapsed>=6*3600000&&elapsed<21*3600000&&!r.reminder6)return "reminder6";
   return null;
@@ -140,9 +141,9 @@ export function createHandler({shop,secret,allowedOrigins,api,flowSecret="",dire
       if(path==="/proxy/history"){
         if(!customerId)return error(401,"Sign in to view account-linked preorders.");
         // Filter by verified Shopify customer ID, never by a submitted email or arbitrary customer ID.
-        const page=await listRequests(typeof input.after==="string"?input.after:null,api,customerId);
+        const page=await storage.listHistory(api,typeof input.after==="string"?input.after:null);
         const rows=[];
-        for(const d of page.nodes){if(d.customer?.id!==customerId)continue;const entry=await getRequest(d.id,api);if(entry.customer?.id===customerId)rows.push(publicStatus(entry));}
+        for(const entry of page.nodes){if(entry.customerId!==customerId||!entry.record)continue;rows.push(await view({id:entry.draftId,snapshot:entry},entry.reference));}
         return response(200,{ok:true,requests:rows,pageInfo:page.pageInfo});
       }
       if(path==="/proxy/quote"){

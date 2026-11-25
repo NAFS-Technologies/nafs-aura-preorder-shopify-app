@@ -129,7 +129,7 @@ export function statusOf(d,now=Date.now()) {
   return r.status==="awaiting_deposit"?"Awaiting deposit":"Awaiting review";
 }
 export async function quoteRequest(p,api=admin,options={}){
-  const settings=await storage.getSettings(api);if(p.items.length>settings.maxPerRequest)throw Error("Too many variants for the current request limit.");
+  const shop=await shopInfo(api);if(shop.currencyCode!=="BDT")throw Error("Preorders require BDT shop currency.");const settings=await storage.getSettings(api);if(p.items.length>settings.maxPerRequest)throw Error("Too many variants for the current request limit.");
   const variants=await getVariants(p.items.map(i=>i.variantId),api);
   const campaigns=await allCampaigns(api);
   const lines=p.items.map((i,index)=>{
@@ -212,7 +212,7 @@ export async function sendInvoice(d,api=admin,options={}) {
 export async function verifyManual(d,amount,reference) {
   d=await getRequest(d.id);const r=recordOf(d);const received=cents(amount);
   if(d.order||d.status==="COMPLETED"||r.status!=="awaiting_deposit"||r.mode!=="manual"||!reference.trim()||Date.parse(r.deadline)<=Date.now()||received<r.depositCents||received>r.totalCents)throw new Error("Verify the deadline, amount and settlement reference. Late payments require reconciliation.");
-  await updateRecord(d,{receivedCents:received,paymentReference:reference.trim().slice(0,100),status:"confirmed",confirmedAt:new Date().toISOString()},"Manual settlement verified by staff; no Shopify paid status changed");
+  await updateRecord(d,{receivedCents:received,paymentReference:reference.trim().slice(0,100),status:"confirmed",confirmedAt:new Date().toISOString()},"Manual settlement verified by staff; no Shopify paid status changed",admin,[await storage.transactionWrite(admin,reference.trim().slice(0,100),"manual",r.reference)]);
 }
 export function settledOnTime(order,r) {
   if(!order||order.test||order.cancelledAt||order.displayFinancialStatus!=="PAID"||order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(order.netPaymentSet.shopMoney.amount)!==r.depositCents||!r.deadline)return false;
@@ -223,7 +223,7 @@ export function settledOnTime(order,r) {
 export async function reconcileNative(d,api=admin) {
   d=await getRequest(d.id,api);const r=recordOf(d),order=d.payment?.order;
   if(d.order||r.mode!=="native"||!["awaiting_deposit","expiry_review"].includes(r.status)||!settledOnTime(order,r))throw new Error("No exact, on-time verified deposit transaction. Review gateway settlement or refund manually.");
-  await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id,nativeDepositCents:r.depositCents},"Shopify deposit-only order verified; merchandise request remains separate",api);
+  await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id,nativeDepositCents:r.depositCents},"Shopify deposit-only order verified; merchandise request remains separate",api,[await storage.transactionWrite(api,order.id,"shopify_order",r.reference)]);
 }
 export async function closeRequest(d,status,reason) {
   d=await getRequest(d.id);const r=recordOf(d);
@@ -232,7 +232,7 @@ export async function closeRequest(d,status,reason) {
 }
 export async function changeProcurement(id,line,ordered,received,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");return updateRecord(d,procurementChange(r,line,ordered,received,reason),"Procurement quantities updated",api);}
 export async function cancelItem(id,line,quantity,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");const changes=cancelLine(r,line,quantity,reason);return updateRecord(d,changes,"Uncommitted units cancelled; review outstanding refund",api,await storage.capacityReleaseWrites(api,r,changes.items));}
-export async function recordSettlement(id,input,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");if(input.kind==="refund"&&r.mode==="native"){const t=d.payment?.order?.transactions?.find(t=>t.id===input.reference);if(!t||t.test||t.status!=="SUCCESS"||t.kind!=="REFUND"||t.amountSet?.shopMoney?.currencyCode!=="BDT"||cents(t.amountSet.shopMoney.amount)!==cents(input.amount))throw Error("Provide the exact successful native Shopify refund transaction ID and amount.");input={...input,source:"shopify"};}else input={...input,source:"manual"};return updateRecord(d,financialEntry(r,input),"Verified "+input.kind+" recorded; no new charge/refund initiated",api);}
+export async function recordSettlement(id,input,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order)throw Error("Unexpected merchandise order.");if(input.kind==="refund"&&r.mode==="native"){const t=d.payment?.order?.transactions?.find(t=>t.id===input.reference);if(!t||t.test||t.status!=="SUCCESS"||t.kind!=="REFUND"||t.amountSet?.shopMoney?.currencyCode!=="BDT"||cents(t.amountSet.shopMoney.amount)!==cents(input.amount))throw Error("Provide the exact successful native Shopify refund transaction ID and amount.");input={...input,source:"shopify"};}else input={...input,source:"manual"};const changes=financialEntry(r,input);return updateRecord(d,changes,"Verified "+input.kind+" recorded; no new charge/refund initiated",api,[await storage.transactionWrite(api,String(input.reference).trim().slice(0,250),input.source,r.reference)]);}
 export async function finishRequest(id,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order||statusOf(d)!=="Confirmed")throw Error("Reconcile payment before closing.");return updateRecord(d,completeRequest(r,reason),"Manual handoff and final settlement completed",api);}
 export async function finalizeExpiry(id,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(d.order||d.payment?.order||r.status!=="expiry_review"||!r.deadline||Date.parse(r.deadline)>Date.now()||r.receivedCents||!reason?.trim()||r.mode==="native"&&(!r.invoiceClosedAt||d.payment))throw Error("Verify payment and invoice closure before final expiry.");return updateRecord(d,{status:"expired",closeReason:reason.trim().slice(0,250)},"Expiry reconciled",api,await storage.capacityReleaseWrites(api,r,[]));}
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
