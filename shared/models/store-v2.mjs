@@ -18,11 +18,24 @@ export function isCampaign(c){return readJson(c?.config)?.version===2;}
 export const productConfig=p=>readJson(p?.config);
 export const campaignConfig=c=>readJson(c?.config);
 export async function settings(api=admin){const p=await readPrivate(api,[SETTINGS]);return {defaultRate:50,dueInDays:30,publicationId:'',approved:false,provider:'',...p.fields[0].value};}
-export async function saveSettings(input,api=admin){
- const p=await readPrivate(api,[SETTINGS]),old=p.fields[0].value||{};
- if(input.publicationId&&!(await publications(api)).some(x=>x.id===input.publicationId))throw Error('Select the actual Online Store publication.');
- const due=Number(input.dueInDays);if(![7,15,30,45,60,90].includes(due))throw Error('Choose a supported net payment period.');
- const value={...old,defaultRate:positiveRate(input.defaultRate),dueInDays:due,publicationId:input.publicationId?gid(input.publicationId,'Publication'):'',provider:['shopify_payments','paypal_express','adyen','stripe'].includes(input.provider)?input.provider:'',approved:false};
+// Save only the edited settings group. Compare the editor snapshot before writing;
+// unrelated values and a concurrently saved group are never overwritten.
+export async function saveSettingsGroup(group,input,expected,api=admin){
+ if(!['general','payments'].includes(group))throw Error('Invalid settings group.');
+ const p=await readPrivate(api,[SETTINGS]),saved=p.fields[0].value||{},old={defaultRate:50,dueInDays:30,publicationId:'',approved:false,provider:'',...saved};
+ const keys=group==='general'?['defaultRate','dueInDays']:['provider','publicationId'];
+ if(!expected||keys.some(k=>String(expected[k]??'')!==String(old[k]??'')))throw Error('These settings changed elsewhere. Close, refresh and try again.');
+ let patch;
+ if(group==='general'){
+  const due=Number(input.dueInDays);if(![7,15,30,45,60,90].includes(due))throw Error('Choose a supported payment period.');
+  patch={defaultRate:positiveRate(input.defaultRate),dueInDays:due};
+ }else{
+  if(input.publicationId&&!(await publications(api)).some(x=>x.id===input.publicationId))throw Error('Select the actual Online Store publication.');
+  const provider=input.provider||'';if(provider&&!['shopify_payments','paypal_express','adyen','stripe'].includes(provider))throw Error('Select a supported provider.');
+  patch={publicationId:input.publicationId?gid(input.publicationId,'Publication'):'',provider};
+ }
+ if(keys.every(k=>String(patch[k])===String(old[k])))return old;
+ const value={...old,...patch,approved:false};delete value.approvedAt;
  await atomicWrite(api,[privateWrite(p.owner,p.fields[0],value)]);return value;
 }
 // Native purchase options require approval and a supported gateway, not Shopify Plus.
@@ -31,10 +44,13 @@ export async function checkoutReadiness(api=admin){
  const scopes=currentAppInstallation.accessScopes.map(x=>x.handle),configured=!!s.publicationId&&['shopify_payments','paypal_express','adyen','stripe'].includes(s.provider)&&['read_purchase_options','write_purchase_options','read_publications','write_publications','read_orders','read_all_orders','write_orders','read_payment_terms'].every(x=>scopes.includes(x));
  return {ready:configured&&(s.approved===true||shop.plan.partnerDevelopment),configured,development:shop.plan.partnerDevelopment,timezone:shop.ianaTimezone,reason:configured?s.approved?'Ready':shop.plan.partnerDevelopment?'Development store: test checkout only.':'Complete gateway, order tagging and checkout acceptance.':'Configure a supported payment provider, Online Store publication and purchase-option API access.',settings:s,currency:shop.currencyCode,plan:shop.plan.publicDisplayName};
 }
-export async function approveCheckout(ack,api=admin){
+export async function approveCheckout(ack,expected,api=admin){
  if(!ack)throw Error('Complete the real gateway, order tagging, regular checkout and order capture tests first.');
  const check=await checkoutReadiness(api);if(!check.configured)throw Error(check.reason);
- const p=await readPrivate(api,[SETTINGS]);await atomicWrite(api,[privateWrite(p.owner,p.fields[0],{...check.settings,approved:true,approvedAt:new Date().toISOString()})]);return true;
+ const keys=['provider','publicationId','defaultRate','dueInDays'];
+ const p=await readPrivate(api,[SETTINGS]),old={defaultRate:50,dueInDays:30,publicationId:'',provider:'',approved:false,...p.fields[0].value};
+ if(!expected||keys.some(k=>String(expected[k]??'')!==String(check.settings[k]??'')||String(expected[k]??'')!==String(old[k]??'')))throw Error('Checkout settings changed. Refresh and verify again.');
+ await atomicWrite(api,[privateWrite(p.owner,p.fields[0],{...old,approved:true,approvedAt:new Date().toISOString()})]);return true;
 }
 export async function publications(api=admin){const {publications:p}=await api('query StorePublications{publications(first:50){nodes{id channels(first:10){nodes{name}}}}}');return p.nodes.filter(x=>x.channels?.nodes?.some(c=>c.name==='Online Store'));}
 export const PLAN_PREFIX='Aura Preorder · ';
