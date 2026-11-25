@@ -108,8 +108,9 @@ export async function listRequests(after=null,api=admin,customerId=null) {
   const {draftOrders}=await api("query Requests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{"+draftFields+"} pageInfo{hasNextPage endCursor}}}",{after,q:"tag:"+REQUEST_TAG+(customerId?" customer_id:"+customerId.split("/").pop():"")});
   return {...draftOrders,nodes:draftOrders.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d)&&(!customerId||d.customer?.id===customerId))};
 }
-export async function getRequest(id,api=admin) {
-  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name}}}",{id});
+export async function getRequest(id,api=admin,{withEntities=false}={}) {
+  const entities=withEntities?" lineItems(first:25){nodes{variant{id image{url altText} product{id title featuredImage{url altText}}}}}":"";
+  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name}"+entities+"}}",{id});
   if(!d?.tags.includes(REQUEST_TAG)||!recordOf(d))throw new Error("Preorder not found.");
   const r=recordOf(d);
   if(r.paymentDraftId){
@@ -270,9 +271,10 @@ export async function configuredVariants(api=admin,{onProgress}={}){
 }
 
 // Compact admin index projection. Full getRequest remains the authority for actions.
-export async function listAdminRequests(after=null,api=admin){
- const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG});
- return {...p,nodes:p.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d))};
+export async function listAdminRequests(after=null,api=admin,customerId=null){
+ if(customerId&&!/^gid:\/\/shopify\/Customer\/\d+$/.test(customerId))throw Error("Invalid customer resource.");
+ const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email customer{id} shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG+(customerId?" customer_id:"+customerId.split("/").pop():"")});
+ return {...p,nodes:p.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d)&&(!customerId||d.customer?.id===customerId))};
 }
 
 const CATALOG_KEY="catalog_index_v1";
@@ -327,4 +329,12 @@ export async function procurementPage(after=null,api=admin){
   if(["Confirmed","Completed"].includes(status))records.push(d);else failures.push(r.reference);
  }
  return {nodes:records,pageInfo:page.pageInfo,failures,scanned:page.nodes.length};
+}
+
+// Read-only projection of actual linked refund transactions. Settlement writes still perform
+// their original live transaction checks and global idempotency validation.
+export function eligibleRefundTransactions(d){
+ const r=recordOf(d);if(!r||r.mode!=="native"||r.status!=="confirmed"||!d.payment?.order||d.order)return [];
+ const seen=new Set((r.ledger||[]).map(e=>e.reference));
+ return (d.payment.order.transactions||[]).filter(t=>t?.id&&t.kind==="REFUND"&&t.status==="SUCCESS"&&!t.test&&!seen.has(t.id)&&t.amountSet?.shopMoney?.currencyCode==="BDT"&&Number(t.amountSet.shopMoney.amount)>0).map(t=>({id:t.id,amount:t.amountSet.shopMoney.amount,processedAt:t.processedAt}));
 }

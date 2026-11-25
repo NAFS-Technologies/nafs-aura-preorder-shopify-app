@@ -1,4 +1,5 @@
 import {useState,useEffect,useRef} from 'preact/hooks';
+import {useLocation} from 'preact-iso';
 import * as m from '../../../../shared/models/preorders.mjs';
 import * as store from '../../../../shared/models/storage.mjs';
 import * as life from '../../../../shared/models/lifecycle.mjs';
@@ -10,7 +11,8 @@ const viewsTop=[{value:'All',label:'All'},{value:'Awaiting review',label:'Review
 const option=(value,label=value)=>({value,label});
 export function RequestIndex(){
  const [query,setQuery]=useState(''),[filter,setFilter]=useState(EMPTY),[draft,setDraft]=useState(EMPTY),[views,setViews]=useState([]),[name,setName]=useState(''),[selectedView,setSelectedView]=useState(''),[viewError,setViewError]=useState(''),[campaigns,setCampaigns]=useState([]);
- const list=usePagedList(after=>m.listAdminRequests(after),'requests'),{rows,page,loaded}=list,viewTask=useTask(),viewsModal=useRef(null);
+ const loc=useLocation(),customerParam=new URLSearchParams(loc.query||'').get('customer'),customerId=/^\d+$/.test(customerParam||'')?'gid://shopify/Customer/'+customerParam:null;
+ const list=usePagedList(after=>customerId?m.listAdminRequests(after,m.admin,customerId):m.listAdminRequests(after),customerId?'requests:'+customerId:'requests'),{rows,page,loaded}=list,viewTask=useTask(),viewsModal=useRef(null);
  useEffect(()=>{let active=true;cachedRead('saved-views',()=>store.savedViews(m.admin)).then(v=>{if(active)setViews(v);}).catch(e=>{if(active)setViewError(e.message||'Saved views unavailable.');});cachedRead('campaigns',()=>m.allCampaigns()).then(v=>{if(active)setCampaigns(v);}).catch(()=>{});return()=>{active=false;};},[]);
  const change=(key,value)=>setDraft(old=>({...old,[key]:value}));
  const setStatus=status=>{setFilter(old=>({...old,status}));setSelectedView('');};
@@ -26,7 +28,7 @@ export function RequestIndex(){
  const tableRows=visible.map(d=>{const r=m.recordOf(d),status=m.statusOf(d),pay=paymentDisplay(r,status),deadline=deadlineDisplay(r,status);return {key:d.id,linkId:'preorder-'+shortId(d.id),cells:[
  <s-link id={'preorder-'+shortId(d.id)} href={'/request/'+shortId(d.id)}>{displayReference(r.reference)}</s-link>,
  <s-text color="subdued">{formatDate(d.createdAt)}</s-text>,
- <s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>,
+ {d.customer?.id?<s-link href={'shopify:admin/customers/'+shortId(d.customer.id)}>{d.shippingAddress?.name||d.email||'Customer'}</s-link>:<s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>},
  <s-stack gap="none"><Badge status={status}/>{r.customerCancellationRequestedAt&&!CLOSED_REQUESTS.includes(status)?<s-text color="subdued">Cancellation requested</s-text>:null}</s-stack>,
  m.format(life.payableTotal(r)),
  <s-stack gap="none"><s-text>{pay.cents===null?pay.label:m.format(pay.cents)}</s-text>{pay.cents!==null?<s-text color="subdued">{pay.label}</s-text>:null}{pay.detail?<s-text color="subdued">{pay.detail}</s-text>:null}</s-stack>,
@@ -34,8 +36,8 @@ export function RequestIndex(){
  ]};});
  const designerOptions=[...new Set(rows.flatMap(d=>m.recordOf(d)?.items.map(l=>l.vendor).filter(Boolean)||[]))].sort();
  return <s-page heading="Preorders" inlineSize="large">
- <Button slot="primary-action" primary href="/new">Create preorder</Button><Button slot="secondary-actions" href="/new/import">Import request</Button><Button slot="secondary-actions" onClick={list.reload} busy={list.loading}>Refresh</Button>
- <ErrorBanner error={list.error}/>{viewError?<s-banner tone="warning">{viewError}</s-banner>:null}
+ <Button slot="primary-action" primary href={customerId?'/new?customer='+shortId(customerId):'/new'}>Create preorder</Button><Button slot="secondary-actions" href="/new/import">Import request</Button><Button slot="secondary-actions" href="/history">History</Button><Button slot="secondary-actions" onClick={list.reload} busy={list.loading}>Refresh</Button>
+ <ErrorBanner error={list.error}/>{customerId?<s-banner tone="info"><s-stack direction="inline" gap="small" alignItems="center"><s-text>Showing preorders for the selected Shopify customer.</s-text><s-link href={'shopify:admin/customers/'+shortId(customerId)}>View customer</s-link><s-link href="/">All preorders</s-link></s-stack></s-banner>:null}{viewError?<s-banner tone="warning">{viewError}</s-banner>:null}
  <LocalTable columns={['Preorder','Date','Customer',{label:'Status',listSlot:'inline'},{label:'Value',format:'currency',listSlot:'labeled'},{label:'Payment',format:'base',listSlot:'labeled'},'Deadline']} rows={tableRows} busy={list.loading} error={!!list.error} label="Preorders" nextPage={{hasNext:page?.hasNextPage,load:list.more}} resetKey={JSON.stringify(filter)+'|'+query}
  filters={<s-stack gap="base"><ViewGroup value={filter.status} options={viewsTop} onChange={setStatus}/><s-grid gridTemplateColumns="minmax(0, 1fr) auto auto" gap="small" alignItems="center"><Search label="Search preorders" placeholder="Search by preorder, customer or product" value={query} onChange={setQuery}/><Button commandFor="request-filters" command="--show" onClick={()=>{setDraft({...filter});setName(selectedView);}}>Filters{chips.length?' ('+chips.length+')':''}</Button><Button commandFor="request-views" command="--show" onClick={()=>setName(selectedView)}>Views</Button></s-grid>{selectedView?<s-text color="subdued">View: {selectedView}</s-text>:null}<FilterChips items={chips} clear={clear}/></s-stack>}
  empty={loaded&&rows.length?'No matching preorders':'No preorders yet'} emptyDescription={page?.hasNextPage?'Search is limited to loaded records. Load more to continue.':rows.length?'Try clearing the search or filters.':'New requests will appear here.'} emptyAction={loaded&&!rows.length?<Button href="/new">Create preorder</Button>:null}/>

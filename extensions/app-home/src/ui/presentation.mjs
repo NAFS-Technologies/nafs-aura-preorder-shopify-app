@@ -61,3 +61,6 @@ export function productStatus(v,c,eligible,now=Date.now()){
 export function campaignName(handle,campaigns){return campaigns.find(c=>c.handle===handle)?.name||handle||'—';}
 export function dhakaDay(iso){const d=new Date(iso);return iso&&Number.isFinite(d.getTime())?new Date(d.getTime()+21600000).toISOString().slice(0,10):'';}
 export const dateInRange=(iso,from,to)=>{const day=dhakaDay(iso);return !!day&&(!from||day>=from)&&(!to||day<=to);};
+
+// Supplier quantities are distinct from Shopify fulfillment and financial settlement.
+export function procurementQuantities(r){return r.items.reduce((t,l)=>{const required=Math.max(0,l.quantity-(l.cancelledQuantity||0)),ordered=l.orderedQuantity||0,received=l.receivedQuantity||0;return {required:t.required+required,toOrder:t.toOrder+Math.max(0,required-ordered),toReceive:t.toReceive+Math.max(0,ordered-received),received:t.received+received};},{required:0,toOrder:0,toReceive:0,received:0});}
