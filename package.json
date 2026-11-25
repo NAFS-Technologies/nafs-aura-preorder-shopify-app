@@ -1,15 +1,19 @@
 {
-  "name": "ui-ext-hosted-jam",
+  "name": "nafs-aura-preorder-shopify-app",
   "version": "1.0.0",
   "license": "UNLICENSED",
-  "workspaces": ["extensions/*"],
+  "workspaces": [
+    "extensions/*"
+  ],
   "scripts": {
     "shopify": "shopify",
     "build": "shopify app build",
     "dev": "shopify app dev",
     "info": "shopify app info",
     "generate": "shopify app generate",
-    "deploy": "shopify app deploy"
+    "deploy": "shopify app deploy",
+    "test": "node --test tests/*.test.mjs",
+    "proxy": "node proxy/server.mjs"
   },
   "dependencies": {},
   "trustedDependencies": [
