@@ -18,3 +18,13 @@ https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-pr
 https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant
 https://help.shopify.com/en/manual/shopify-flow/reference/actions/send-http-request
 https://help.shopify.com/en/manual/shopify-flow/reference/actions/get-draft-order-data
+
+
+## Expanded endpoints
+- /proxy/quote: requires reference/proof and valid request; returns server-authoritative item prices, deposit and terms, plus a 15-minute HMAC quote token. /proxy/request revalidates the exact quote and consumes a durable claim. No duplicate on ambiguous failure.
+- /proxy/status, /proxy/cancel, /proxy/reorder authorize either the original random proof, a 30-day signed recovery token scoped to the shop/reference, or the Shopify-signed logged_in_customer_id matching the stored account ID. The status URL uses a fragment (strip it on load). Never expose these tokens to analytics or logs. Native invoice checkout still expires independently. On draft deletion or inaccessible data, history may be shown read-only, without a payment URL.
+- /proxy/history uses verified customer ID and verifies ownership again after query. Direct account-linked submission must use the account email. A guest request does not silently become account-linked merely because a later customer uses the same email. Read customer data permission is required.
+- /proxy/campaigns returns only public active open/upcoming campaigns; private campaigns require staff-assisted intake.
+- /flow/sweep uses private CAS checkpoint, pages the durable index 25 at a time, and returns per-request result/rows. Schedule regular runs and an order-paid trigger for faster reconciliation. Check throughput against merchant volume; 25 per sweep is not sufficient for strict deadlines on large stores. Monitor checkpoint age and segment workload if needed. Flow HTTP support is plan-dependent. Never promise exact execution times.
+- /flow/exported now requires {"id":"<request draft GID>","revision":0} using the revision from tick/sweep. An outdated ack is rejected. Append all line rows including zero quantity corrections; spreadsheet views select greatest revision per stable lineKey. This is not an exact-once upsert connector.
+- With expiry-invoice flag enabled *only after gateway/checkout invalidation acceptance*, the service removes a verified unpaid invoice, waits at least 30 minutes, searches for linked tagged financial orders, and finalizes unpaid expiry. A late or mismatched payment stays in review. Manual receipts require staff verification; no unattended cancellation of an unverified manual payment.

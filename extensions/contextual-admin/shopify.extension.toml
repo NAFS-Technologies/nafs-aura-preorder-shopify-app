@@ -1,0 +1,57 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Aura Preorders — product"
+handle = "aura-preorder-product"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-details.block.render"
+module = "./src/Product.jsx"
+
+[[extensions]]
+name = "Aura Preorders — variant"
+handle = "aura-preorder-variant"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-variant-details.block.render"
+module = "./src/Variant.jsx"
+
+[[extensions]]
+name = "Aura Preorders — bulk"
+handle = "aura-preorder-bulk"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-index.selection-action.render"
+module = "./src/Bulk.jsx"
+
+[[extensions]]
+name = "Aura Preorders — collection"
+handle = "aura-preorder-collection"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.collection-details.action.render"
+module = "./src/Collection.jsx"
+
+[[extensions]]
+name = "Aura Preorders — customer"
+handle = "aura-preorder-customer"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.customer-details.block.render"
+module = "./src/Customer.jsx"
+
+[[extensions]]
+name = "Aura Preorders — order"
+handle = "aura-preorder-order"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.order-details.block.render"
+module = "./src/Order.jsx"
+
+[[extensions]]
+name = "Aura Preorders — draft"
+handle = "aura-preorder-draft"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.draft-order-details.block.render"
+module = "./src/Draft.jsx"

@@ -7,7 +7,8 @@ export const NS = "custom";
 export const RECORD = "aura_preorder_record";
 export const API_VERSION = "2026-07";
 const moneyFields = "shopMoney { amount currencyCode }";
-const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
+const transactionFields="id name cancelledAt test tags customAttributes{key value} displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}";
+const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor handle status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
 const draftFields = "id name createdAt status invoiceSentAt tags email customer {id} shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
 export async function admin(query, variables = {}) {
   const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
@@ -104,12 +105,14 @@ export async function getRequest(id,api=admin) {
   if(!d?.tags.includes(REQUEST_TAG)||!recordOf(d))throw new Error("Preorder not found.");
   const r=recordOf(d);
   if(r.paymentDraftId){
-    const {draftOrder:payment}=await api("query Payment($id:ID!){draftOrder(id:$id){id name status tags invoiceUrl invoiceSentAt totalPriceSet{"+moneyFields+"} amountDueNowSet{"+moneyFields+"} order{id name cancelledAt test displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}}}}",{id:r.paymentDraftId});
+    const {draftOrder:payment}=await api("query Payment($id:ID!){draftOrder(id:$id){id name status tags invoiceUrl invoiceSentAt totalPriceSet{"+moneyFields+"} amountDueNowSet{"+moneyFields+"} order{"+transactionFields+"}}}",{id:r.paymentDraftId});
     if(payment&&(!payment.tags.includes(PAYMENT_TAG)||!payment.tags.includes(r.reference)))throw new Error("Linked payment record mismatch.");
     d.payment=payment;
+    if(!payment){const {orders}=await api("query FindDeposit($q:String!){orders(first:10,query:$q){nodes{"+transactionFields+"}}}",{q:"tag:"+PAYMENT_TAG+" tag:"+r.reference});const matches=orders.nodes.filter(o=>o.tags.includes(PAYMENT_TAG)&&o.tags.includes(r.reference)&&o.customAttributes.some(a=>a.key==="Aura request draft"&&a.value===d.id));if(matches.length>1)throw Error("Multiple deposit orders match this request.");if(matches.length===1)d.payment={order:matches[0],status:"COMPLETED",tags:[PAYMENT_TAG,r.reference]};}
   }
   return d;
 }
+export async function requestCancellation(id,reason,api=admin){const d=await getRequest(id,api),r=recordOf(d);if(!["review","awaiting_deposit","confirmed","expiry_review"].includes(r.status)||r.customerCancellationRequestedAt)throw Error("Cancellation is unavailable or already requested.");if(typeof reason!=="string"||!reason.trim())throw Error("Cancellation reason required.");return updateRecord(d,{customerCancellationRequestedAt:new Date().toISOString(),customerCancellationReason:reason.trim().slice(0,250)},"Customer requested cancellation; staff review required",api);}
 export function statusOf(d,now=Date.now()) {
   const r=recordOf(d);if(!r)return "Review required";
   if(d.order||d.status==="COMPLETED")return "Payment review";
@@ -125,12 +128,7 @@ export function statusOf(d,now=Date.now()) {
   if(r.deadline&&Date.parse(r.deadline)<=now)return "Expiry review";
   return r.status==="awaiting_deposit"?"Awaiting deposit":"Awaiting review";
 }
-export async function createRequest(text,api=admin,options={}) {
-  const p=parseIntake(text),shop=await shopInfo(api);
-  if(shop.currencyCode!=="BDT")throw new Error("Only BDT requests are supported.");
-  const existing=await api("query Duplicate($q:String!){draftOrders(first:10,query:$q){nodes{id tags record:metafield(namespace:\"custom\",key:\"aura_preorder_record\"){value}}}}",{q:"tag:"+p.reference});
-  const found=existing.draftOrders.nodes.find(d=>d.tags.includes(TAG)&&d.tags.includes(p.reference));
-  if(found)throw new Error("Request already exists; refresh the worklist instead of creating a duplicate.");
+export async function quoteRequest(p,api=admin,options={}){
   const settings=await storage.getSettings(api);if(p.items.length>settings.maxPerRequest)throw Error("Too many variants for the current request limit.");
   const variants=await getVariants(p.items.map(i=>i.variantId),api);
   const campaigns=await allCampaigns(api);
@@ -139,19 +137,29 @@ export async function createRequest(text,api=admin,options={}) {
     if(!eligible(v)||!campaignOpen(c)||options.guest&&c.visibility==="private")throw new Error("A variant is not currently eligible for preorder: "+v.product.title+" / "+v.title);
     const price=cents(v.price),rate=resolveRate(v,c,settings);
     if(price<=0)throw new Error("A variant has no valid price.");
-    return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,campaignId:c.id,limit:storage.boundedInt(safeDisplay(v).limit),arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
+    return {id:i.variantId,quantity:i.quantity,title:v.product.title,handle:v.product.handle,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,campaignId:c.id,limit:storage.boundedInt(safeDisplay(v).limit),arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
   });
   if(new Set(lines.map(l=>l.campaignId)).size>23)throw Error("Limit each request to 23 campaigns.");
   const totalCents=lines.reduce((s,l)=>s+l.unitCents*l.quantity,0);
   const depositCents=lines.reduce((s,l)=>s+Math.round(l.unitCents*l.quantity*l.rate/100),0);
-  const createdAt=new Date().toISOString();
-  const r={version:1,reference:p.reference,items:lines,totalCents,depositCents,receivedCents:0,refundedCents:0,status:"review",deadline:null,exportedAt:null,procurementRevision:0,ledger:[],events:[{action:"Request received",at:createdAt}]};
-  await storage.claimRequest(api,r,createdAt);
-  await storage.reserveCapacity(api,campaigns,lines,p.reference,p.email);
-  const [firstName,...last]=p.name.split(/\s+/);
+  return {lines,campaigns,totalCents,depositCents};
+}
+export async function createRequest(text,api=admin,options={}) {
+  const p=parseIntake(text),shop=await shopInfo(api);
+  if(shop.currencyCode!=="BDT")throw new Error("Only BDT requests are supported.");
+  const existing=await api("query Duplicate($q:String!){draftOrders(first:10,query:$q){nodes{id tags record:metafield(namespace:\"custom\",key:\"aura_preorder_record\"){value}}}}",{q:"tag:"+p.reference});
+  const found=existing.draftOrders.nodes.find(d=>d.tags.includes(TAG)&&d.tags.includes(p.reference));
+  if(found)throw new Error("Request already exists; refresh the worklist instead of creating a duplicate.");
+  const {lines,campaigns,totalCents,depositCents}=await quoteRequest(p,api,options);
+  if(options.validateQuote&&!options.validateQuote({lines,totalCents,depositCents}))throw Error("Quote changed or expired; review the current deposit before submitting.");
   const customerId=options.customerId;
   if(customerId&&!/^gid:\/\/shopify\/Customer\/\d+$/.test(customerId))throw Error("Invalid customer ID.");
   if(customerId){const {customer}=await api("query Customer($id:ID!){customer(id:$id){id email}}",{id:customerId});if(!customer||customer.email?.toLowerCase()!==p.email.toLowerCase())throw Error("Use the verified account email for account-linked preorders.");}
+  const createdAt=new Date().toISOString();
+  const r={version:1,reference:p.reference,source:["Showroom","WhatsApp","Facebook","Phone","Other"].includes(options.source)?options.source:"Online Store",items:lines,totalCents,depositCents,receivedCents:0,refundedCents:0,status:"review",deadline:null,exportedAt:null,procurementRevision:0,ledger:[],events:[{action:"Request received",at:createdAt}]};
+  await storage.claimRequest(api,r,createdAt);
+  await storage.reserveCapacity(api,campaigns,lines,p.reference,p.email);
+  const [firstName,...last]=p.name.split(/\s+/);
   const input={email:p.email,...(customerId?{purchasingEntity:{customerId}}:{}),shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,REQUEST_TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
   const draft=mutation(await api("mutation CreateRequest($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name} userErrors{message field}}}",{input}),"draftOrderCreate").draftOrder;
   await storage.linkRequest(api,r.reference,draft.id,customerId);return draft;
@@ -178,7 +186,7 @@ export async function setException(d,amount,reason) {
 // Actual merchandise stays in a separate unpaid draft, never invoiced.
 export async function openNative(d,api=admin) {
   d=await getRequest(d.id,api);const r=recordOf(d);
-  if(d.order||d.status==="COMPLETED"||r.status!=="review"||r.paymentDraftId||r.depositCents<=0)throw new Error("Only new requests with a positive deposit are eligible.");
+  if(d.order||d.status==="COMPLETED"||r.status!=="review"||r.paymentDraftId||r.depositCents<=0||r.customerCancellationRequestedAt)throw new Error("Only new requests with a positive deposit are eligible.");
   if((await shopInfo(api)).currencyCode!=="BDT")throw new Error("Deposit invoices require BDT.");
   const total=d.totalPriceSet.shopMoney;
   if(total.currencyCode!=="BDT"||cents(total.amount)!==r.totalCents)throw new Error("Merchandise draft total differs from the quoted merchandise amount. Review taxes and shipping first.");
@@ -198,7 +206,7 @@ export async function openNative(d,api=admin) {
 }
 export async function sendInvoice(d,api=admin,options={}) {
   d=await getRequest(d.id,api);const r=recordOf(d),payment=d.payment;
-  if(d.order||!payment||payment.order||payment.status==="COMPLETED"||r.mode!=="native"||r.status!=="awaiting_deposit"||Date.parse(r.deadline)<=Date.now()||payment.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(payment.amountDueNowSet.shopMoney.amount)!==r.depositCents||payment.totalPriceSet.shopMoney.currencyCode!=="BDT"||cents(payment.totalPriceSet.shopMoney.amount)!==r.depositCents)throw new Error("Invoice cannot be sent safely.");
+  if(d.order||!payment||payment.order||payment.status==="COMPLETED"||r.customerCancellationRequestedAt||r.mode!=="native"||r.status!=="awaiting_deposit"||Date.parse(r.deadline)<=Date.now()||payment.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(payment.amountDueNowSet.shopMoney.amount)!==r.depositCents||payment.totalPriceSet.shopMoney.currencyCode!=="BDT"||cents(payment.totalPriceSet.shopMoney.amount)!==r.depositCents)throw new Error("Invoice cannot be sent safely.");
   mutation(await api("mutation Invoice($id:ID!,$email:EmailInput!){draftOrderInvoiceSend(id:$id,email:$email){draftOrder{id invoiceSentAt} userErrors{message field}}}",{id:payment.id,email:{subject:"Aura preorder "+r.reference+" — deposit due",customMessage:"Complete your advance deposit before "+new Date(r.deadline).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})+" Bangladesh time. This is a deposit only, not an order for immediate dispatch. Remaining merchandise balance: "+format(r.totalCents-r.depositCents)+" plus approved delivery charges."+(options.recoveryUrl?"\nView your preorder: "+options.recoveryUrl:"")}}),"draftOrderInvoiceSend");
 }
 export async function verifyManual(d,amount,reference) {
