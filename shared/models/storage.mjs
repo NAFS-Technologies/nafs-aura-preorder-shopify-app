@@ -56,8 +56,8 @@ export async function recordWrite(api,d,next){
   if(p.snapshot?.record&&!same(p.snapshot.record,current))throw Error("Private and draft snapshots differ. Review the record before changing it.");
   return privateWrite(p.owner,p.field,{record:next,draftId:d.id,createdAt:p.snapshot?.createdAt||d.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),indexId,customerId:p.snapshot?.customerId||d.customer?.id||null});
 }
-export async function listHistory(api,after=null){
-  const {metaobjects:p}=await api("query History($after:String){metaobjects(type:\"$app:request_index\",first:25,after:$after){nodes{id fields{key value}} pageInfo{hasNextPage endCursor}}}",{after});
+export async function listHistory(api,after=null,{newestFirst=false}={}){
+  const {metaobjects:p}=await api("query History($after:String,$reverse:Boolean!){metaobjects(type:\"$app:request_index\",first:25,after:$after,sortKey:\"id\",reverse:$reverse){nodes{id fields{key value}} pageInfo{hasNextPage endCursor}}}",{after,reverse:newestFirst});
   const items=p.nodes.map(n=>Object.fromEntries(n.fields.map(f=>[f.key,f.value]))).filter(n=>refPattern.test(n.reference));
   if(!items.length)return {nodes:[],pageInfo:p.pageInfo};
   const state=await readPrivate(api,items.map(i=>keyOf(i.reference)));

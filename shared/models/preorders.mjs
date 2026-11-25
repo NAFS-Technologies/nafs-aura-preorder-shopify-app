@@ -8,7 +8,7 @@ export const RECORD = "aura_preorder_record";
 export const API_VERSION = "2026-07";
 const moneyFields = "shopMoney { amount currencyCode }";
 const transactionFields="id name cancelledAt test tags customAttributes{key value} displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}";
-const variantFields = "id title sku price inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor handle status fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
+const variantFields = "id title sku price image { url altText } inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor handle status featuredImage { url altText } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
 const draftFields = "id name createdAt status invoiceSentAt tags email customer {id} shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
 export async function admin(query, variables = {}) {
   const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
@@ -242,4 +242,20 @@ export function exportRows(drafts) {
     for(const [index,l] of r.items.entries())rows.push([r.reference,r.reference+"-"+(index+1),l.vendor,l.sku,l.variant,l.title,remainingQuantity(l),(l.unitCents/100).toFixed(2),(l.unitCents*remainingQuantity(l)/100).toFixed(2),...(index===0?[(r.depositCents/100).toFixed(2),(netReceived(r)/100).toFixed(2),(balanceDue(r)/100).toFixed(2)]:["","",""]),l.campaign,l.arrival,r.confirmedAt,r.procurementRevision||0,l.orderedQuantity||0,l.receivedQuantity||0,l.cancelledQuantity||0]);
   }
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");
+}
+
+// Read only: scan lightweight assignment data once, then fetch full data only for assigned/explicit preorder variants.
+// Does not rely on merchant-enabled metafield filtering, which can otherwise silently return unfiltered results.
+export async function configuredVariants(api=admin){
+  let after=null,ids=[],seen=new Set(),pages=0;
+  do{
+    if(++pages>250)throw Error("Catalog exceeds the supported 25,000-variant scan limit. Contact support.");
+    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
+    for(const v of p.nodes){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");if((v.campaign?.value&&v.campaign.value!=="none"||["preorder","pre-order"].includes(state))&&!seen.has(v.id)){ids.push(v.id);seen.add(v.id);}}
+    const next=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;
+    if(p.pageInfo.hasNextPage&&(!next||next===after))throw Error("Shopify catalog pagination could not continue.");
+    after=next;
+  }while(after);
+  const rows=[];for(let i=0;i<ids.length;i+=50)rows.push(...await getVariants(ids.slice(i,i+50),api));
+  return rows;
 }
