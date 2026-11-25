@@ -22,5 +22,7 @@ export function cents(value) {
   if (!Number.isSafeInteger(result) || result>100000000000) throw new Error("Amount exceeds allowed range.");
   return result;
 }
-export const format = (n) => "৳"+(n/100).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+export function currencyDigits(currency='BDT'){return new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;}
+export function toMinor(amount,currency='BDT'){const d=currencyDigits(currency),s=String(amount),match=/^(-?)(\d+)(?:\.(\d+))?$/.exec(s);if(!match)throw Error('Invalid Shopify money.');const tail=match[3]||'';if(tail.slice(d).replace(/0/g,''))throw Error('Invalid currency precision.');const n=Number(match[2])*10**d+Number(tail.slice(0,d).padEnd(d,'0')||0);if(!Number.isSafeInteger(n))throw Error('Amount exceeds safe range.');return match[1]?-n:n;}
+export const format=(n,currency='BDT')=>new Intl.NumberFormat('en-BD',{style:'currency',currency,currencyDisplay:'narrowSymbol'}).format(n/10**currencyDigits(currency));
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}

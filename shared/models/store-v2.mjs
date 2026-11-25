@@ -1,4 +1,4 @@
-import {admin,mutation,cents,format,csvCell} from './shopify.mjs';
+import {admin,mutation,cents,format,csvCell,toMinor} from './shopify.mjs';
 import {atomicWrite,readPrivate,privateWrite} from './storage.mjs';
 export const PRODUCT_TAG='aura-preorder-v2',ORDER_TAG='aura-preorder-order-v2',EXPORT_TAG='aura-preorder-export-v2',NS='custom',PRODUCT_KEY='aura_preorder_v2',COLLECTION_KEY='aura_preorder_campaign_v2',ORDER_KEY='aura_preorder_order_v2';
 const SETTINGS='store_v2_settings',COLLECTIONS='store_v2_collections';
@@ -6,7 +6,7 @@ export const STATES=['Pending','Request confirmed','Confirmed','Arrived','Delive
 const gid=(value,type)=>{if(!new RegExp('^gid://shopify/'+type+'/[0-9]+$').test(value||''))throw Error('Invalid '+type);return value;};
 const readJson=f=>{try{return f?JSON.parse(f.value):null}catch{return null}};
 const moneyFields='shopMoney{amount currencyCode}';
-const minor=bag=>{const m=bag?.shopMoney;if(!m||m.currencyCode!=='BDT')throw Error('Expected BDT shop money.');const amount=String(m.amount);return amount.startsWith('-')?-cents(amount.slice(1)):cents(amount);};
+const minor=bag=>{const m=bag?.shopMoney;if(!m?.currencyCode)throw Error('Expected Shopify shop money.');return toMinor(m.amount,m.currencyCode);};
 const positiveRate=value=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>99)throw Error('Advance must be an integer from 1 to 99%.');return n;};
 const dateOnly=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value||'')||new Date(value+'T00:00:00Z').toISOString().slice(0,10)!==value)throw Error('Choose a valid calendar date.');return value;};
 const jsonField=(ownerId,key,value,field)=>({ownerId,namespace:NS,key,type:'json',value:JSON.stringify(value),compareDigest:field?.compareDigest??null});
@@ -22,13 +22,13 @@ export async function saveSettings(input,api=admin){
  const p=await readPrivate(api,[SETTINGS]),old=p.fields[0].value||{};
  if(input.publicationId&&!(await publications(api)).some(x=>x.id===input.publicationId))throw Error('Select the actual Online Store publication.');
  const due=Number(input.dueInDays);if(![7,15,30,45,60,90].includes(due))throw Error('Choose a supported net payment period.');
- const value={...old,defaultRate:positiveRate(input.defaultRate),dueInDays:due,publicationId:input.publicationId?gid(input.publicationId,'Publication'):'',provider:['shopify_payments','paypal_express'].includes(input.provider)?input.provider:'',approved:false};
+ const value={...old,defaultRate:positiveRate(input.defaultRate),dueInDays:due,publicationId:input.publicationId?gid(input.publicationId,'Publication'):'',provider:['shopify_payments','paypal_express','adyen','stripe'].includes(input.provider)?input.provider:'',approved:false};
  await atomicWrite(api,[privateWrite(p.owner,p.fields[0],value)]);return value;
 }
 // Native purchase options require approval and a supported gateway, not Shopify Plus.
 export async function checkoutReadiness(api=admin){
  const s=await settings(api),{shop,currentAppInstallation}=await api('query PurchaseOptionReadiness{shop{currencyCode plan{publicDisplayName}} currentAppInstallation{accessScopes{handle}}}');
- const scopes=currentAppInstallation.accessScopes.map(x=>x.handle),configured=shop.currencyCode==='BDT'&&!!s.publicationId&&['shopify_payments','paypal_express'].includes(s.provider)&&['read_purchase_options','write_purchase_options','read_publications','write_publications','write_orders'].every(x=>scopes.includes(x));
+ const scopes=currentAppInstallation.accessScopes.map(x=>x.handle),configured=!!s.publicationId&&['shopify_payments','paypal_express','adyen','stripe'].includes(s.provider)&&['read_purchase_options','write_purchase_options','read_publications','write_publications','read_orders','read_all_orders','write_orders','read_payment_terms'].every(x=>scopes.includes(x));
  return {ready:configured&&s.approved===true,configured,reason:configured?s.approved?'Ready':'Complete gateway, order tagging and checkout acceptance.':'Configure a supported payment provider, Online Store publication and purchase-option API access.',settings:s,currency:shop.currencyCode,plan:shop.plan.publicDisplayName};
 }
 export async function approveCheckout(ack,api=admin){
@@ -43,7 +43,7 @@ export function nativePlanInput(rate,dueInDays){rate=positiveRate(rate);if(![7,1
 async function ensureSellingPlan(p,rate,dueInDays,api){
  const cfg=productConfig(p),existing=p.sellingPlanGroups.nodes;
  if(p.sellingPlanGroups.pageInfo.hasNextPage||existing.some(g=>g.id!==cfg.planGroupId))throw Error('Remove unrelated purchase options from this dedicated product before activation.');
- if(cfg.planGroupId&&existing.length){const group=existing[0],plan=group.sellingPlans.nodes[0];if(group.sellingPlans.nodes.length!==1||!plan||plan.category!=='PRE_ORDER'||plan.name!==PLAN_PREFIX+rate+'% advance'||cfg.dueInDays!==dueInDays)throw Error('Existing purchase option differs. Keep the product paused and create a new product for changed advance terms.');return {planGroupId:group.id,planId:plan.id};}
+ if(cfg.planGroupId&&existing.length){const group=existing[0],plan=group.sellingPlans.nodes[0];if(group.sellingPlans.nodes.length!==1||!plan||plan.category!=='PRE_ORDER')throw Error('Review this product’s purchase option.');if(plan.name!==PLAN_PREFIX+rate+'% advance'||cfg.dueInDays!==dueInDays){if(p.status!=='DRAFT'||cfg.enabled)throw Error('Set this product to Draft before changing advance terms.');const input={sellingPlansToUpdate:[{...nativePlanInput(rate,dueInDays).sellingPlansToCreate[0],id:plan.id}]};mutation(await api('mutation UpdatePreorderPlan($id:ID!,$input:SellingPlanGroupInput!){sellingPlanGroupUpdate(id:$id,input:$input){sellingPlanGroup{id} userErrors{field message}}}',{id:group.id,input}),'sellingPlanGroupUpdate');}return {planGroupId:group.id,planId:plan.id};}
  const group=mutation(await api('mutation NativePreorderPlan($input:SellingPlanGroupInput!,$resources:SellingPlanGroupResourceInput!){sellingPlanGroupCreate(input:$input,resources:$resources){sellingPlanGroup{id sellingPlans(first:1){nodes{id}}} userErrors{field message}}}',{input:nativePlanInput(rate,dueInDays),resources:{productIds:[p.id]}}),'sellingPlanGroupCreate').sellingPlanGroup;
  const planId=group.sellingPlans.nodes[0]?.id;if(!planId)throw Error('Shopify did not return the selling plan. Keep the product in draft.');
  return {planGroupId:group.id,planId};
@@ -52,7 +52,7 @@ export async function listProducts(after=null,api=admin,{search='',status='All'}
  const q='tag:'+PRODUCT_TAG+(status==='All'?'':' status:'+status.toLowerCase())+(search.trim()?' '+JSON.stringify(search.trim().slice(0,120)):'');
  const {products:p}=await api('query StoreProducts($after:String,$q:String!){products(first:25,after:$after,query:$q,sortKey:UPDATED_AT,reverse:true){nodes{'+productFields+'} '+pageInfo+'}}',{after,q});return {...p,nodes:p.nodes.filter(isProduct)};
 }
-export async function getProduct(id,api=admin){gid(id,'Product');const {product:p}=await api('query StoreProduct($id:ID!){product(id:$id){'+productFields+' sellingPlanGroups(first:10){nodes{id sellingPlans(first:5){nodes{id name category}}} '+pageInfo+'} variants(first:100){nodes{id title sku price inventoryPolicy inventoryItem{tracked requiresShipping} image{url altText}} '+pageInfo+'}}}',{id});if(!isProduct(p))throw Error('This is not a dedicated preorder product.');return p;}
+export async function getProduct(id,api=admin){gid(id,'Product');const {product:p,shop}=await api('query StoreProduct($id:ID!){shop{currencyCode} product(id:$id){'+productFields+' sellingPlanGroups(first:10){nodes{id sellingPlans(first:5){nodes{id name category}}} '+pageInfo+'} variants(first:100){nodes{id title sku price inventoryPolicy inventoryItem{tracked requiresShipping} image{url altText}} '+pageInfo+'}}}',{id});if(!isProduct(p))throw Error('This is not a dedicated preorder product.');return {...p,currency:shop?.currencyCode||'BDT'};}
 export async function createProduct(title,api=admin){
  title=String(title||'').trim();if(!title||title.length>255)throw Error('Enter a product title.');
  const s=await settings(api);
@@ -98,8 +98,8 @@ export async function assignCampaign(productId,campaignId,api=admin){
 }
 export async function publishProduct(id,api=admin){
  const p=await getProduct(id,api),cfg=productConfig(p),ready=await checkoutReadiness(api);
- if(!ready.ready)throw Error(ready.reason);if(p.status==='ARCHIVED')throw Error('Restore the product to Draft in Shopify first.');
- if(!p.featuredImage||!p.variants.nodes.length||p.variants.pageInfo.hasNextPage||p.variants.nodes.some(v=>!v.inventoryItem?.requiresShipping||cents(v.price)<=0))throw Error('Add media and a positive price to all physical variants (maximum 100).');
+ if(!ready.ready)throw Error(ready.reason);if(p.status==='ACTIVE'&&cfg.enabled)return true;if(p.status!=='DRAFT')throw Error('Set the product to Draft before activation.');
+ if(!p.featuredImage||!p.variants.nodes.length||p.variants.pageInfo.hasNextPage||p.variants.nodes.some(v=>!v.inventoryItem?.requiresShipping||toMinor(v.price,p.currency)<=0))throw Error('Add media and a positive price to all physical variants (maximum 100).');
  if(!cfg.campaignId)throw Error('Assign a preorder campaign.');
  const c=await getCampaign(cfg.campaignId,api),cc=campaignConfig(c);if(!c.products.nodes.some(x=>x.id===p.id)||c.products.pageInfo.hasNextPage||c.products.nodes.some(x=>!isProduct(x)))throw Error('Review campaign membership.');
  const opens=dateOnly(cc.opens),closes=dateOnly(cc.closes),today=new Date(Date.now()+21600000).toISOString().slice(0,10);if(today<opens||today>closes)throw Error('Activate products during the campaign window. Close or pause them in Shopify when the campaign ends.');if(closes<opens||!cc.arrival)throw Error('Complete the campaign schedule and expected arrival.');
@@ -119,10 +119,13 @@ export async function publishProduct(id,api=admin){
  return true;
 }
 export async function pauseProduct(id,api=admin){const p=await getProduct(id,api);await atomicWrite(api,[jsonField(id,PRODUCT_KEY,{...productConfig(p),enabled:false},p.config)]);mutation(await api('mutation PausePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'DRAFT'}}),'productUpdate');}
-export async function archiveProduct(id,api=admin){await pauseProduct(id,api);mutation(await api('mutation ArchivePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'ARCHIVED'}}),'productUpdate');}
+export async function archiveProduct(id,api=admin){const p=await getProduct(id,api);if(p.status==='ARCHIVED')return true;await pauseProduct(id,api);mutation(await api('mutation ArchivePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'ARCHIVED'}}),'productUpdate');}
 
-const orderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
-export function orderConfig(o){const c=readJson(o.config);return c?.version===2?c:{version:2,stage:null,events:[],export:null};}
+const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
+// List uses Shopify's tag from the Order created Flow and its native financial status.
+// Full line-level evidence is fetched only for detail, mutations and export.
+const summaryOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus customer{id displayName} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest}';
+export function orderConfig(o){const c=readJson(o.config);return c?.version===2?c:{version:2,stage:null,events:[]};}
 export function orderProof(o){
  if(!o?.tags?.includes(ORDER_TAG)||!o.lineItems?.nodes?.length||o.lineItems.pageInfo?.hasNextPage)return null;
  const lines=o.lineItems.nodes,preorders=lines.filter(l=>planRate(l)!==null&&(!l.product||l.product.tags?.includes(PRODUCT_TAG)));
@@ -130,13 +133,15 @@ export function orderProof(o){
  return {lines:preorders,mixed:preorders.length!==lines.length};
 }
 export function financials(o){
- const proof=orderProof(o);if(!proof)throw Error('Order is not a native preorder checkout.');
- const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet);
- // Native selling plan determines the actual checkout charge. The sum below is a conservative
- // merchandise advance minimum, not a replacement for Shopify's tax/shipping/payment schedule.
- const required=proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*planRate(l)/100),0);
- const verified=!!o.paymentTerms?.id&&!proof.mixed&&!o.test&&!o.cancelledAt&&received>=required&&required>0&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
- return {original,total,received,outstanding,required,verified,mixed:proof.mixed,review:proof.mixed||o.test||!o.paymentTerms?.id||received>original||received<0};
+ const proof=o.lineItems?orderProof(o):null;
+ if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof)throw Error('Order is not a native preorder checkout.');
+ const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet),currency=o.totalPriceSet.shopMoney.currencyCode;
+ const mixed=!!proof?.mixed||o.tags.includes('aura-preorder-mixed');
+ const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*planRate(l)/100),0):null;
+ // Shopify's financial status confirms the checkout result. The line estimate is not
+ // a replacement for Shopify's tax, shipping or native payment schedules.
+ const verified=!!o.paymentTerms?.id&&!mixed&&!o.test&&!o.cancelledAt&&received>0&&(required===null||received>=required)&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
+ return {currency,original,total,received,outstanding,required,verified,mixed,review:mixed||o.test||!o.paymentTerms?.id||received>original||received<0};
 }
 export function orderStatus(o){
  if(o.cancelledAt)return 'Cancelled';const c=orderConfig(o),f=financials(o);
@@ -145,33 +150,34 @@ export function orderStatus(o){
 }
 export async function listOrders(after=null,api=admin,{search=''}={}){
  const q='tag:'+ORDER_TAG+(search.trim()?' '+JSON.stringify(search.trim().slice(0,120)):'');
- const {orders:p}=await api('query NativePreorders($after:String,$q:String!){orders(first:25,after:$after,query:$q,sortKey:CREATED_AT,reverse:true){nodes{'+orderFields+'} '+pageInfo+'}}',{after,q});
- const invalid=p.nodes.filter(o=>!orderProof(o));return {...p,nodes:p.nodes.filter(orderProof),invalid:invalid.length};
+ const {orders:p}=await api('query NativePreorders($after:String,$q:String!){orders(first:25,after:$after,query:$q,sortKey:CREATED_AT,reverse:true){nodes{'+summaryOrderFields+'} '+pageInfo+'}}',{after,q});
+ return {...p,nodes:p.nodes.filter(o=>o.tags.includes(ORDER_TAG))};
 }
-export async function getOrder(id,api=admin){gid(id,'Order');const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+orderFields+'}}',{id});if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');return order;}
-export function transitionAllowed(o,target){const from=orderStatus(o);return financials(o).verified&&({'Request confirmed':'Confirmed','Confirmed':'Arrived','Arrived':'Delivered'}[from]===target);}
+export async function getOrder(id,api=admin){gid(id,'Order');const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+'}}',{id});if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');return order;}
+export function transitionAllowed(o,target){const from=orderStatus(o);return !financials(o).review&&financials(o).verified&&({'Request confirmed':'Confirmed','Confirmed':'Arrived','Arrived':'Delivered'}[from]===target);}
 export async function setOrderStatus(id,target,api=admin){
  const o=await getOrder(id,api),old=orderConfig(o);if(!transitionAllowed(o,target))throw Error('Only the next operational status is allowed after advance verification.');
  const at=new Date().toISOString(),next={...old,version:2,stage:target,events:[...(old.events||[]),{from:orderStatus(o),to:target,at}].slice(-100)};
  await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config)]);return target;
 }
-export function exportRevision(o){const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding,o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);}
+export function exportSummary(o){const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding]);}
+export function exportRevision(o){return JSON.stringify([exportSummary(o),o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);}
 export function exportRowsV2(o){
  const f=financials(o),s=orderStatus(o),revision=exportRevision(o);
- const proof=orderProof(o);if(proof.mixed)throw Error('Mixed preorder and ready-stock order requires manual review before export.');return proof.lines.map((l,i)=>({order:o.name,orderId:o.id,lineKey:l.id,revision,status:s,vendor:l.vendor||'',sku:l.sku||'',product:l.title,variant:l.variantTitle||'',quantity:l.currentQuantity??l.quantity,unitBDT:(minor(l.originalUnitPriceSet)/100).toFixed(2),lineBDT:(minor(l.discountedTotalSet)/100).toFixed(2),advanceBDT:i===0?(f.received/100).toFixed(2):'',balanceBDT:i===0?(f.outstanding/100).toFixed(2):'',createdAt:o.createdAt}));
+ const proof=orderProof(o);if(proof.mixed)throw Error('Mixed preorder and ready-stock order requires manual review before export.');return proof.lines.map((l,i)=>({order:o.name,orderId:o.id,lineKey:l.id,revision,status:s,vendor:l.vendor||'',sku:l.sku||'',product:l.title,variant:l.variantTitle||'',quantity:l.currentQuantity??l.quantity,currency:f.currency,unitPrice:l.originalUnitPriceSet.shopMoney.amount,lineTotal:l.discountedTotalSet.shopMoney.amount,advanceReceived:i===0?o.netPaymentSet.shopMoney.amount:'',balance:i===0?o.totalOutstandingSet.shopMoney.amount:'',createdAt:o.createdAt}));
 }
 export function csvV2(orders){const rows=orders.flatMap(exportRowsV2);if(!rows.length)return '';return [Object.keys(rows[0]).map(csvCell).join(','),...rows.map(r=>Object.values(r).map(csvCell).join(','))].join('\r\n');}
 // Export is orthogonal to lifecycle. Flow receives a compact immutable snapshot, then
 // writes a separate receipt and removes the queue tag after Google Sheets succeeds.
 // Native scheduled Flow is available on ordinary plans; no HTTP action or external DB.
-export function exportStatus(o){const e=readJson(o.exportQueue),receipt=readJson(o.exportReceipt);if(!e)return 'Not exported';if(e.revision!==exportRevision(o))return 'Update required';return receipt?.token===e.token?'Exported':'Queued';}
+export function exportStatus(o){const e=readJson(o.exportQueue),receipt=readJson(o.exportReceipt);if(!e)return 'Not exported';if(o.lineItems?e.revision!==exportRevision(o):e.summary!==exportSummary(o))return 'Update required';return receipt?.token===e.token?'Exported':'Queued';}
 export async function queueExport(id,api=admin){
  const o=await getOrder(id,api),f=financials(o);if(f.mixed||f.review)throw Error('Order payment or classification requires review.');
  const revision=exportRevision(o),old=readJson(o.exportQueue);
- if(old&&exportStatus(o)==='Queued')throw Error('An export is already queued. Check Shopify Flow before retrying.');
+ if(old&&readJson(o.exportReceipt)?.token!==old.token){if(!o.tags.includes(EXPORT_TAG)&&old.revision===revision){mutation(await api('mutation ExportQueueRetry($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message field}}}',{id,tags:[EXPORT_TAG]}),'tagsAdd');return 'Queued';}throw Error('An export is already queued. Check Shopify Flow before retrying.');}
  if(old&&exportStatus(o)==='Exported')return 'Exported';
  const token=Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),rows=exportRowsV2(o).map(row=>Object.fromEntries(Object.entries(row).map(([k,val])=>[k,typeof val==='string'&&/^[\s]*[=+\-@]/.test(val)?"'"+val:val])));
- await atomicWrite(api,[jsonField(id,'aura_preorder_export_queue_v2',{version:2,token,revision,rows,queuedAt:new Date().toISOString()},o.exportQueue)]);
+ await atomicWrite(api,[jsonField(id,'aura_preorder_export_queue_v2',{version:2,token,revision,summary:exportSummary(o),rows,queuedAt:new Date().toISOString()},o.exportQueue)]);
  mutation(await api('mutation ExportQueue($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message field}}}',{id,tags:[EXPORT_TAG]}),'tagsAdd');
  return 'Queued';
 }

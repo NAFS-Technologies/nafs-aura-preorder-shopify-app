@@ -1,13 +1,7 @@
 // Shopify-only private settings and compare-and-set writes.
 const NS="aura_preorders";
-const refPattern=/^AA-PO-[A-F0-9]{24}$/;
-const draftPattern=/^gid:\/\/shopify\/DraftOrder\/\d+$/;
 function check(data,key){const p=data[key];if(!p||p.userErrors?.length)throw Error(p?.userErrors?.map(e=>e.message).join("; ")||"Shopify persistence failed.");return p;}
-export const keyOf=ref=>{if(!refPattern.test(ref))throw Error("Invalid preorder reference.");return "request_"+ref.slice(6).toLowerCase();};
-const capKey=c=>{const id=c.id?.split("/").pop();if(!/^\d+$/.test(id||""))throw Error("Invalid campaign ID.");return "cap_"+id;};
 const decode=m=>m?JSON.parse(m.value):null;
-const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
-const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 export async function readPrivate(api,keys){
   if(!keys.length||keys.length>25||keys.some(k=>!/^[a-z0-9_]{3,64}$/.test(k)))throw Error("Invalid private keys.");
   const q=keys.map((key,i)=>"f"+i+":metafield(namespace:"+JSON.stringify(NS)+",key:"+JSON.stringify(key)+"){value compareDigest}").join(" ");
