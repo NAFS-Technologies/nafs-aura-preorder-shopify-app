@@ -62,3 +62,19 @@ type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.draft-order-details.block.render"
 module = "./src/Draft.jsx"
+
+[[extensions]]
+name = "Configure preorder"
+handle = "aura-preorder-product-config"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-details.action.render"
+module = "./src/ProductConfig.jsx"
+
+[[extensions]]
+name = "Configure variant preorder"
+handle = "aura-preorder-variant-config"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-variant-details.action.render"
+module = "./src/VariantConfig.jsx"
