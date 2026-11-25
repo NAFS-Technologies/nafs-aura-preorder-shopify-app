@@ -1,0 +1,12 @@
+# Installation and acceptance
+
+1. Use a Shopify Dev Dashboard app eligible for purchase options. Request purchase-option API access and protected customer/order access including read_all_orders. Public distribution requires app review. See https://shopify.dev/docs/apps/build/purchase-options/deferred.
+2. Link and build using Shopify CLI. Deploy the matching theme; enable the new native preorder storefront setting in a development store first. No conversion of previous records.
+3. Configure Shopify Flow using FLOW.md. Exclude dedicated orders from ready-stock apps, shipping, warehouse and loyalty workflows. No automatic fulfillment is added.
+4. In Settings > Payments, select the actual Online Store publication and supported gateway. Development stores may publish test products; live approval is a merchant attestation of verified checkout, order classification, closure and balance collection. Changing settings resets approval. The app does not change gateways.
+5. Create a campaign with dates and advance rate; create a dedicated draft product and edit it in Shopify's native editor. Add an image, physical variants and valid prices, assign campaign, then activate. The app creates /collections/aura-preorders, a real PRE_ORDER selling plan, requires that plan and publishes the product and campaign. Resolve any collection handle collision manually.
+6. Verify cart totals, actual advance payment, native order and payment schedule, balance collection, status progression, cancellations, export receipt, mixed cart behavior and regular shopping. Collect the remaining balance from the actual Shopify order with the supported payment method; the app does not create invoices or charge cards.
+7. Pause products in Shopify when a campaign closes. Theme rules are not server-side validation on non-Plus. Cached carts and direct checkout URLs can bypass theme checks; configure operational checks and scheduled unpublication before live activation. Ordinary automated collections must exclude aura-preorder-v2. Real products/orders remain visible in Shopify native admin and may affect Shopify reports.
+8. Enable the storefront only after all checks pass. Eligible gateways: Shopify Payments, PayPal Express, Adyen on Shopify and eligible Stripe integrations. Local payment methods are not supported for native preorders. Do not enable with an incompatible gateway.
+
+No migration, compatibility routes or automatic deletion of Shopify records.

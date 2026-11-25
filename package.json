@@ -1,6 +1,6 @@
 {
   "name": "nafs-aura-preorder-shopify-app",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "license": "UNLICENSED",
   "workspaces": [
     "extensions/*"
@@ -12,8 +12,7 @@
     "info": "shopify app info",
     "generate": "shopify app generate",
     "deploy": "shopify app deploy",
-    "test": "node --test tests/*.test.mjs",
-    "proxy": "node proxy/server.mjs"
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {},
   "trustedDependencies": [

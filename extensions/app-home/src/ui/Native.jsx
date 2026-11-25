@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef} from 'preact/hooks';
 import {formatDate,pageSlice} from './presentation.mjs';
 import {createReadCache,createLoadingController} from './read-cache.mjs';
-import {subscribeAdminWrites} from '../../../../shared/models/preorders.mjs';
+import {subscribeAdminWrites} from '../../../../shared/models/shopify.mjs';
 const readCache=createReadCache();
 const hostLoading=createLoadingController(value=>shopify.loading?.(value));
 subscribeAdminWrites(()=>readCache.invalidate());

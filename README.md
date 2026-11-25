@@ -1,10 +1,4 @@
 # Aura Preorders
+A Shopify-native preorder shop: Preorders, Products, Campaigns, Analytics and Settings. Customers purchase dedicated products through Shopify Online Store, cart and checkout using PRE_ORDER selling plans. Operators update the separate order lifecycle and export selected rows. No standalone backend, proxy, draft-order request system, external database, or Plus-only Functions.
 
-Shopify extension-only app for the Aura by Athina storefront. Native Preact/Polaris App Home; Shopify draft orders hold customer details and variant records, Shopify metaobjects store campaigns. No separate database or hosted admin server.
-
-## Development
-Install current Shopify CLI and dependencies, link the project to the merchant's custom-distribution app with `shopify app config link`, then `shopify app dev`. Run `npm test`. Use `shopify app deploy` only after the release gates in [docs/RELEASE.md](docs/RELEASE.md). Request access to protected customer data and necessary staff draft-order scopes. The client ID is intentionally blank until linking.
-
-The initial release supports staff-assisted intake from the theme's Shopify contact notification, variant/campaign management, native tagged draft creation, verified manual deposits, a guarded deposit-only native draft-invoice path, expiry review and CSV export. No payment is collected by the theme. No automatic payment capture or external database. Optional direct guest App Proxy and Flow endpoints are included under proxy/; these require merchant-owned credentials, TLS, explicit deployment gates and actual Flow setup. See docs/PROXY_AND_FLOW.md. The extension-only default has no external host.
-
-The upstream license is preserved. The FAQ and Sidekick demonstration are removed from the deployed app.
+Read [setup](docs/SETUP.md) and [Flow configuration](docs/FLOW.md) before activation. Basic, Grow and Advanced require eligible app distribution, purchase-option API access and a supported payment gateway. Link using Shopify CLI; run npm test, npm run build and npm run dev. Test app and theme together in a development store before live publication.

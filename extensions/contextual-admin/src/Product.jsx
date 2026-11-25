@@ -1,3 +1,3 @@
-import {render} from 'preact';
-import {ProductBlock} from './Context.jsx';
-export default async()=>render(<ProductBlock/>,document.body);
+import {render} from 'preact';import {useEffect,useState} from 'preact/hooks';
+export default async()=>{render(<Block/>,document.body);};
+function Block(){const [owned,setOwned]=useState(false),id=shopify.data?.selected?.[0]?.id;useEffect(()=>{if(id)shopify.query('query ProductContext($id:ID!){product(id:$id){tags metafield(namespace:"custom",key:"aura_preorder_v2"){value}}}',{variables:{id}}).then(({data})=>{const p=data?.product;setOwned(p?.tags?.includes('aura-preorder-v2')&&JSON.parse(p.metafield?.value||'null')?.version===2);}).catch(()=>{});},[id]);return owned?<s-admin-block heading="Aura Preorders"><s-link href={'app:/products/'+id.split('/').pop()}>Manage preorder product</s-link></s-admin-block>:null;}
