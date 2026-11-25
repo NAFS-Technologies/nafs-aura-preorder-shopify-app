@@ -3,6 +3,7 @@ api_version = "2026-10"
 [[extensions]]
 name = "Aura Preorders — product"
 handle = "aura-preorder-product"
+uid = "7e4f8b2b-8d8e-7951-4910-b239f3fe1d9b5ac22eb7"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.product-details.block.render"
@@ -11,6 +12,7 @@ module = "./src/Product.jsx"
 [[extensions]]
 name = "Aura Preorders — variant"
 handle = "aura-preorder-variant"
+uid = "ea5eac14-35d4-d3f6-5456-14d5d213768044dec822"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.product-variant-details.block.render"
@@ -19,6 +21,7 @@ module = "./src/Variant.jsx"
 [[extensions]]
 name = "Aura Preorders — bulk"
 handle = "aura-preorder-bulk"
+uid = "04900165-5f5e-f616-19e5-365c8bd2f706890e7855"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.product-index.selection-action.render"
@@ -27,6 +30,7 @@ module = "./src/Bulk.jsx"
 [[extensions]]
 name = "Aura Preorders — collection"
 handle = "aura-preorder-collection"
+uid = "aa413b82-6c90-f1c6-6e63-7532e2811bb71465229b"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.collection-details.action.render"
@@ -35,6 +39,7 @@ module = "./src/Collection.jsx"
 [[extensions]]
 name = "Aura Preorders — customer"
 handle = "aura-preorder-customer"
+uid = "9daeb9c1-81ef-2f56-0891-4426150bcbe019510ed1"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.customer-details.block.render"
@@ -43,6 +48,7 @@ module = "./src/Customer.jsx"
 [[extensions]]
 name = "Aura Preorders — order"
 handle = "aura-preorder-order"
+uid = "e8313074-6d84-5b87-1442-32538348341b4e95aa36"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.order-details.block.render"
@@ -51,6 +57,7 @@ module = "./src/Order.jsx"
 [[extensions]]
 name = "Aura Preorders — draft"
 handle = "aura-preorder-draft"
+uid = "7520c675-0d47-64fb-ca9d-b783c463b257e1455fc7"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.draft-order-details.block.render"
