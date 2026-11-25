@@ -1,6 +1,6 @@
-# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+# Link this project to the Aura custom-distribution app with Shopify CLI.
 client_id = ""
-name = ""
+name = "Aura Preorders"
 application_url = "https://shopify.dev/apps/default-app-home"
 embedded = true
 
@@ -8,43 +8,53 @@ embedded = true
 automatically_update_urls_on_dev = true
 
 [webhooks]
-api_version = "2026-04"
+api_version = "2026-07"
 
 [access.admin]
 direct_api_mode = "online"
 embedded_app_direct_api_access = true
 
 [access_scopes]
-# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "write_products"
+scopes = "read_products,write_products,read_inventory,read_draft_orders,write_draft_orders,read_orders,read_payment_terms,write_payment_terms,read_metaobjects,write_metaobjects"
 
 [auth]
-redirect_urls = [ "https://shopify.dev/apps/app-home/api/auth" ]
+redirect_urls = ["https://shopify.dev/apps/app-home/api/auth"]
 
-[metaobjects.app.faq]
-name = "FAQ"
+[metaobjects.app.campaign]
+name = "Aura preorder campaign"
+access.admin = "merchant_read"
+access.storefront = "none"
 
-[metaobjects.app.faq.fields.question]
-name = "Question"
+[metaobjects.app.campaign.fields.name]
+name = "Name"
 type = "single_line_text_field"
 required = true
 
-[metaobjects.app.faq.fields.answer]
-name = "Answer"
-type = "multi_line_text_field"
+[metaobjects.app.campaign.fields.opens_at]
+name = "Opens"
+type = "date_time"
 required = true
 
-[metaobjects.app.faq.fields.show_on_faq_page]
-name = "Show on FAQ page"
-type = "boolean"
+[metaobjects.app.campaign.fields.closes_at]
+name = "Closes"
+type = "date_time"
+required = true
 
-[product.metafields.app.faq]
-name = "FAQ"
-description = "FAQ for this product"
-type = "metaobject_reference<$app:faq>"
+[metaobjects.app.campaign.fields.arrival]
+name = "Estimated arrival"
+type = "single_line_text_field"
+required = true
 
-  [product.metafields.app.faq.access]
-  admin = "merchant_read_write"
+[metaobjects.app.campaign.fields.rate]
+name = "Deposit percentage"
+type = "number_integer"
+required = true
 
-[sidekick]
-extensions_summary = "Read FAQ entries stored in the app"
+[metaobjects.app.campaign.fields.state]
+name = "State"
+type = "single_line_text_field"
+required = true
+
+[metaobjects.app.campaign.fields.terms]
+name = "Terms"
+type = "multi_line_text_field"
