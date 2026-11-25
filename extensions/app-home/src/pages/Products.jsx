@@ -1,10 +1,8 @@
 import {useState,useEffect} from 'preact/hooks';
 import {useLocation} from 'preact-iso';
 import * as m from '../../../../shared/models/preorders.mjs';
-import {shortId,matchAny,campaignState,productConfigured,productStatus,campaignName} from '../ui/presentation.mjs';
+import {shortId,matchAny,productStatus,campaignName} from '../ui/presentation.mjs';
 import {Field,NumberField,Select,Button,Badge,Row,ErrorBanner,Empty,Loading,LocalTable,useTask,useResource,toast,Search,ViewGroup,useReadList} from '../ui/Native.jsx';
-const variantsPath='/products';
-const assigned=v=>v.campaign?.value&&v.campaign.value!=='none';
 const label=(v,campaigns=[])=>productStatus(v,campaigns.find(c=>c.handle===v.campaign?.value),m.eligible(v));
 const variantLink=v=>'/products/variant/'+shortId(v.id);
 const image=v=>v.image||v.product?.featuredImage;
@@ -15,12 +13,12 @@ export function ProductIndex(){
  const [mode,setMode]=useState('Configured'),[campaign,setCampaign]=useState(''),[query,setQuery]=useState(''),[submitted,setSubmitted]=useState(''),[variants,setVariants]=useState([]),[page,setPage]=useState(null),[catalogLoaded,setCatalogLoaded]=useState(false),task=useTask();
  const campaigns=res.data?.campaigns||[];
  const load=(q=submitted,after=null)=>task.run(async()=>{const p=await m.searchVariants(q,after);setVariants(old=>after?[...old,...p.nodes.filter(v=>!old.some(x=>x.id===v.id))]:p.nodes);setPage(p.pageInfo);setCatalogLoaded(true);});
- const switchMode=value=>{setMode(value);setCampaign('');setQuery('');if(value==='Catalog'&&!catalogLoaded){setSubmitted('');load('');}};
+ const switchMode=value=>{setMode(value);setCampaign('');setQuery('');if(value==='Catalog'&&(!catalogLoaded||submitted)){setSubmitted('');load('');}};
  const search=()=>{setSubmitted(query);load(query);};
  const showing=mode==='Configured'?(res.data?.variants||[]).filter(v=>!campaign||v.campaign?.value===campaign):variants;
  return <s-page heading="Preorder products" inlineSize="large"><Button slot="primary-action" primary href="/products/bulk">Add products</Button><Button slot="secondary-actions" href="/products/rate">Product deposit override</Button><Button slot="secondary-actions" busy={mode==='Configured'?res.loading:task.busy} onClick={()=>mode==='Configured'?res.reload():load()}>Refresh</Button><ErrorBanner error={res.error||task.error}/>
  <VariantRows variants={showing} campaigns={campaigns} query={mode==='Configured'?query:''} busy={mode==='Configured'?res.loading:task.busy} filters={<s-stack gap="base"><ViewGroup label="Product views" value={mode} options={[{value:'Configured',label:'Preorder products'},{value:'Catalog',label:'All products'}]} onChange={switchMode}/><s-stack direction="inline" gap="small" alignItems="center"><Search label="Search products" placeholder="Search by product, SKU or designer" value={query} onChange={setQuery}/>{mode==='Catalog'?<Button onClick={search} busy={task.busy}>Search</Button>:<Select compact label="Campaign" value={campaign} onChange={setCampaign} options={[{value:'',label:'All campaigns'},...campaigns.map(c=>({value:c.handle,label:c.name}))]}/>}</s-stack></s-stack>}
- empty={mode==='Configured'&&!res.data?.variants.length?'No preorder products yet':'No matching variants'} emptyDescription={mode==='Configured'?'Add products to a campaign to start managing preorders.':undefined} emptyAction={mode==='Configured'&&!res.loading&&!res.data?.variants.length?<Button href="/products/bulk">Add products</Button>:null}/>
+ empty={mode==='Configured'&&res.error?'Could not load preorder products':mode==='Configured'&&!res.data?.variants.length?'No preorder products yet':'No matching variants'} emptyDescription={mode==='Configured'?'Add products to a campaign to start managing preorders.':undefined} emptyAction={mode==='Configured'&&!res.loading&&!res.error&&!res.data?.variants.length?<Button href="/products/bulk">Add products</Button>:null}/>
  {mode==='Configured'&&!res.loading&&res.data?<s-text color="subdued">{showing.length} configured {showing.length===1?'variant':'variants'}</s-text>:null}{mode==='Catalog'&&page?.hasNextPage?<Button busy={task.busy} onClick={()=>load(submitted,page.endCursor)}>Load more variants</Button>:null}</s-page>;
 }
 export function CampaignProducts({id}){const res=useResource(async()=>{const all=await m.allCampaigns(),c=all.find(x=>shortId(x.id)===id);if(!c)throw Error('Campaign unavailable.');return {c,variants:await m.campaignVariants(c.handle)};},id),[q,setQ]=useState('');return <s-page heading={res.data?.c.name||'Campaign products'} inlineSize="large"><s-link slot="breadcrumb-actions" href={'/campaigns/'+id}>Campaign</s-link><Button slot="primary-action" primary href={'/products/bulk/'+id}>Add products</Button><Button slot="secondary-actions" onClick={res.reload} busy={res.loading}>Refresh</Button><ErrorBanner error={res.error}/><VariantRows variants={res.data?.variants||[]} campaigns={res.data?[res.data.c]:[]} query={q} busy={res.loading} filters={<s-search-field label="Search campaign variants" value={q} onInput={e=>setQ(e.currentTarget.value)}/>} empty="No variants assigned"/></s-page>;}

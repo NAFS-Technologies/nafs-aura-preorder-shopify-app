@@ -249,8 +249,8 @@ export function exportRows(drafts) {
 export async function configuredVariants(api=admin){
   let after=null,ids=[],seen=new Set(),pages=0;
   do{
-    if(++pages>100)throw Error("Catalog exceeds the supported scan limit. Narrow the catalog or contact support.");
-    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:250,after:$after){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
+    if(++pages>250)throw Error("Catalog exceeds the supported 25,000-variant scan limit. Contact support.");
+    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
     for(const v of p.nodes){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");if((v.campaign?.value&&v.campaign.value!=="none"||["preorder","pre-order"].includes(state))&&!seen.has(v.id)){ids.push(v.id);seen.add(v.id);}}
     const next=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;
     if(p.pageInfo.hasNextPage&&(!next||next===after))throw Error("Shopify catalog pagination could not continue.");
