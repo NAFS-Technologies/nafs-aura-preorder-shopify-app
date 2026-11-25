@@ -1,0 +1,21 @@
+query Input {
+  cart {
+    cost { totalAmount { amount currencyCode } }
+    lines {
+      quantity
+      marker: attribute(key: "_aura_preorder_v2") { value }
+      rate: attribute(key: "_aura_preorder_rate") { value }
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          product {
+            hasAnyTag(tags: ["aura-preorder-v2"])
+            rule: metafield(namespace: "custom", key: "aura_preorder_v2") { jsonValue }
+          }
+        }
+      }
+    }
+  }
+  shop { localTime { date } }
+  validation { config: metafield(namespace: "$app", key: "aura_checkout") { jsonValue } }
+}

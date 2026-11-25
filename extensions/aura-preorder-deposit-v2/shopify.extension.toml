@@ -1,0 +1,16 @@
+api_version = "2026-04"
+
+[[extensions]]
+name = "Aura preorder advance"
+handle = "aura-preorder-deposit-v2"
+type = "function"
+description = "Native checkout for dedicated Aura preorder products"
+
+[[extensions.targeting]]
+target = "cart.payment-methods.transform.run"
+input_query = "src/run.graphql"
+export = "cart-payment-methods-transform-run"
+
+[extensions.build]
+command = ""
+path = "dist/function.wasm"
