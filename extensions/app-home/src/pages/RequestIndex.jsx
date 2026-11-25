@@ -28,7 +28,7 @@ export function RequestIndex(){
  const tableRows=visible.map(d=>{const r=m.recordOf(d),status=m.statusOf(d),pay=paymentDisplay(r,status),deadline=deadlineDisplay(r,status);return {key:d.id,linkId:'preorder-'+shortId(d.id),cells:[
  <s-link id={'preorder-'+shortId(d.id)} href={'/request/'+shortId(d.id)}>{displayReference(r.reference)}</s-link>,
  <s-text color="subdued">{formatDate(d.createdAt)}</s-text>,
- {d.customer?.id?<s-link href={'shopify:admin/customers/'+shortId(d.customer.id)}>{d.shippingAddress?.name||d.email||'Customer'}</s-link>:<s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>},
+ d.customer?.id?<s-link href={'shopify:admin/customers/'+shortId(d.customer.id)}>{d.shippingAddress?.name||d.email||'Customer'}</s-link>:<s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>,
  <s-stack gap="none"><Badge status={status}/>{r.customerCancellationRequestedAt&&!CLOSED_REQUESTS.includes(status)?<s-text color="subdued">Cancellation requested</s-text>:null}</s-stack>,
  m.format(life.payableTotal(r)),
  <s-stack gap="none"><s-text>{pay.cents===null?pay.label:m.format(pay.cents)}</s-text>{pay.cents!==null?<s-text color="subdued">{pay.label}</s-text>:null}{pay.detail?<s-text color="subdued">{pay.detail}</s-text>:null}</s-stack>,
