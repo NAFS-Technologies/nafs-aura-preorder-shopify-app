@@ -46,7 +46,7 @@ export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emp
  const [selection,setSelection]=useState({key:resetKey,index:0});
  const p=pageSlice(rows,selection.key===resetKey?selection.index:0);
  const go=index=>setSelection({key:resetKey,index});
- const next=async()=>{if(p.hasNext){go(p.index+1);return;}if(nextPage?.hasNext&&!busy){const added=await nextPage.load();if(added)go(p.index+1);}};
+ const next=async()=>{if(p.hasNext){go(p.index+1);return;}if(nextPage?.hasNext&&!busy){const added=await nextPage.load();if(added&&p.rows.length>=25)go(p.index+1);}};
  return <Table columns={columns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
 }
 export function NavRows({items}){return <s-stack gap="none">{items.map((v,i)=><s-box key={v.href}>{i?<s-divider/>:null}<s-clickable href={v.href} padding="base"><s-stack direction="inline" alignItems="center" justifyContent="space-between" gap="base"><s-stack gap="small"><s-text type="strong">{v.title}</s-text><s-text color="subdued">{v.description}</s-text></s-stack><s-icon type="chevron-right" accessibilityLabel="Open"/></s-stack></s-clickable></s-box>)}</s-stack>;}
@@ -72,13 +72,14 @@ export function useReadList(load,key){
 // Cursor pages are read on demand. Reopening a list within the same extension session
 // reuses its first page without blocking the screen on reference data.
 export function usePagedList(load,key){
- const task=useTask(),first=useReadList(()=>cachedRead(key+':first',()=>load(null)),key+':list');
+ const task=useTask(),first=useReadList(()=>load(null),key+':first');
  const [extra,setExtra]=useState({key:null,pages:[]});
  const pages=extra.key===key?extra.pages:[];
  const data=first.data;
  const all=[...(data?.nodes||[]),...pages.flatMap(p=>p.nodes||[])];
  const seen=new Set(),rows=all.filter(r=>{const id=r.id||r.reference;if(seen.has(id))return false;seen.add(id);return true;});
  const last=pages.at(-1)||data,page=last?.pageInfo||null;
+ useEffect(()=>{if(first.loading||!page?.hasNextPage||!page.endCursor)return;const cursor=page.endCursor;const timer=setTimeout(()=>{cachedRead(key+':'+cursor,()=>load(cursor)).catch(()=>{});},250);return()=>clearTimeout(timer);},[key,first.loading,page?.endCursor,page?.hasNextPage]);
  const more=async()=>{if(first.loading||task.busy||!page?.hasNextPage)return false;let count=0;const ok=await task.run(async()=>{const p=await cachedRead(key+':'+page.endCursor,()=>load(page.endCursor));count=p.nodes?.length||0;setExtra(old=>({key,pages:[...(old.key===key?old.pages:[]),p]}));});return ok&&count>0;};
  const reload=()=>{readCache.invalidate();setExtra({key,pages:[]});first.reload();};
  return {rows,page,more,reload,loading:first.loading||task.busy,loaded:!!data,error:first.error||task.error,pages:[...(data?[data]:[]),...pages]};

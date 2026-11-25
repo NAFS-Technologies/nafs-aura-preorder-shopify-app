@@ -76,8 +76,8 @@ export async function configureVariant(v,enabled,campaign,options={},api=admin) 
   const fields=[{ownerId:v.id,namespace:NS,key:"fulfillment_type",type:"single_line_text_field",value:enabled?"pre-order":"temporarily-unavailable",compareDigest:v.fulfillment?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_campaign",type:"single_line_text_field",value:enabled?campaign:"none",compareDigest:v.campaign?.compareDigest??null}];
   fields.push({ownerId:v.id,namespace:NS,key:"aura_preorder_display",type:"json",value:JSON.stringify(cfg||{state:"closed"}),compareDigest:v.display?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:override,compareDigest:v.rate?.compareDigest??null});
   const index=await storage.readPrivate(api,["catalog_index_v1"]),f=index.fields[0],current=f.value;
-  const ids=new Set(Array.isArray(current?.ids)?current.ids:[]);if(enabled)ids.add(v.id);else ids.delete(v.id);
-  fields.push(storage.privateWrite(index.owner,f,{version:1,complete:current?.version===1&&current.complete===true,ids:[...ids],builtAt:current?.builtAt||null,updatedAt:new Date().toISOString()}));
+  const ids=new Set(Array.isArray(current?.ids)?current.ids:[]),assignments={...(current?.assignments||{})};if(enabled){ids.add(v.id);assignments[v.id]=campaign;}else{ids.delete(v.id);delete assignments[v.id];}
+  fields.push(storage.privateWrite(index.owner,f,{version:1,complete:catalogIndexValid(current),ids:[...ids],assignments,builtAt:current?.builtAt||null,updatedAt:new Date().toISOString()}));
   await storage.atomicWrite(api,fields);
 }
 export async function setProductRate(productId,rate,api=admin){const value=Number(rate||0);if(value)rateOf(value);const {product}=await api("query ProductRate($id:ID!){product(id:$id){id rate:metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest}}}",{id:productId});if(!product)throw Error("Product unavailable.");await storage.atomicWrite(api,[{ownerId:product.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:String(value),compareDigest:product.rate?.compareDigest??null}]);}
@@ -254,12 +254,13 @@ export function exportRows(drafts) {
 
 // Read only: scan lightweight assignment data once, then fetch full data only for assigned/explicit preorder variants.
 // Does not rely on merchant-enabled metafield filtering, which can otherwise silently return unfiltered results.
-export async function configuredVariants(api=admin){
-  let after=null,ids=[],seen=new Set(),pages=0;
+export async function configuredVariants(api=admin,{onProgress}={}){
+  let after=null,ids=[],seen=new Set(),pages=0,checked=0;
   do{
     if(++pages>250)throw Error("Catalog exceeds the supported 25,000-variant scan limit. Contact support.");
-    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
+    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after,reverse:true){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
     for(const v of p.nodes){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");if((v.campaign?.value&&v.campaign.value!=="none"||["preorder","pre-order"].includes(state))&&!seen.has(v.id)){ids.push(v.id);seen.add(v.id);}}
+    checked+=p.nodes.length;onProgress?.({checked,found:ids.length});
     const next=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;
     if(p.pageInfo.hasNextPage&&(!next||next===after))throw Error("Shopify catalog pagination could not continue.");
     after=next;
@@ -277,32 +278,36 @@ export async function listAdminRequests(after=null,api=admin){
 const CATALOG_KEY="catalog_index_v1";
 const gidPattern=/^gid:\/\/shopify\/ProductVariant\/\d+$/;
 function isConfigured(v){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");return (v.campaign?.value&&v.campaign.value!=="none")||["preorder","pre-order"].includes(state);}
-export function catalogIndexValid(value){return value?.version===1&&value.complete===true&&Array.isArray(value.ids)&&value.ids.length<=25000&&value.ids.every(id=>gidPattern.test(id));}
+export function catalogIndexValid(value){return value?.version===1&&value.complete===true&&Array.isArray(value.ids)&&value.ids.length<=25000&&value.assignments&&typeof value.assignments==="object"&&value.ids.every(id=>gidPattern.test(id)&&Object.hasOwn(value.assignments,id));}
 export async function getIndexedVariants(ids,api=admin){
  const rows=[];
  for(let i=0;i<ids.length;i+=50){const batch=ids.slice(i,i+50),data=await api("query IndexedVariants($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{"+variantFields+"}}}",{ids:batch});const found=new Map(data.nodes.filter(v=>v?.id).map(v=>[v.id,v]));rows.push(...batch.flatMap(id=>found.has(id)&&isConfigured(found.get(id))?[found.get(id)]:[]));}
  return rows;
 }
-// The private index is a materialized lookup of variant IDs, never a source of eligibility.
-// Initial bootstrap is explicit in the UI, and all writes are compare-and-set.
-export async function reconcileCatalogIndex(api=admin){
- const p=await storage.readPrivate(api,[CATALOG_KEY]);
- const variants=await configuredVariants(api),ids=[...new Set(variants.filter(isConfigured).map(v=>v.id))];
- const now=new Date().toISOString();
- await storage.atomicWrite(api,[storage.privateWrite(p.owner,p.fields[0],{version:1,complete:true,ids,builtAt:now,updatedAt:now})]);
- return {variants,indexed:true,builtAt:now,missing:0};
+const indexState=async api=>storage.readPrivate(api,[CATALOG_KEY]);
+export async function reconcileCatalogIndex(api=admin,{onProgress,allowUnpersisted=false}={}){
+ const p=await indexState(api);
+ const variants=(await configuredVariants(api,{onProgress})).filter(isConfigured),ids=[...new Set(variants.map(v=>v.id))],assignments=Object.fromEntries(variants.map(v=>[v.id,v.campaign?.value&&v.campaign.value!=="none"?v.campaign.value:null]));
+ const now=new Date().toISOString(),index={version:1,complete:true,ids,assignments,builtAt:now,updatedAt:now};
+ try{await storage.atomicWrite(api,[storage.privateWrite(p.owner,p.fields[0],index)]);return {variants,indexed:true,index,builtAt:now,warning:null};}
+ catch(e){if(!allowUnpersisted)throw e;return {variants,indexed:false,index,builtAt:now,warning:"The catalog was read, but its lookup could not be saved. Reconcile the catalog to improve subsequent loads."};}
 }
-export async function readConfiguredCatalog(api=admin){
- const {fields}=await storage.readPrivate(api,[CATALOG_KEY]),index=fields[0].value;
- if(!catalogIndexValid(index))return {variants:[],indexed:false,builtAt:null,missing:0};
- const variants=await getIndexedVariants(index.ids,api);
- return {variants,indexed:true,builtAt:index.builtAt,missing:index.ids.length-variants.length};
+export async function catalogIndexInfo(api=admin){const {fields}=await indexState(api),index=fields[0].value;return catalogIndexValid(index)?index:null;}
+// An existing merchant is bootstrapped automatically on the first catalog visit. The only write
+// is a private app-owned index of variant IDs/campaign handles. Concurrent configuration wins
+// through CAS; if saving the index fails, the freshly scanned variants are still displayed.
+export async function catalogPage(after=null,api=admin,{campaign="",onProgress}={}){
+ let index=await catalogIndexInfo(api),scanned=null,indexed=!!index,warning=null;
+ if(!index){const result=await reconcileCatalogIndex(api,{onProgress,allowUnpersisted:true});index=result.index;scanned=result.variants;indexed=result.indexed;warning=result.warning;}
+ const offset=after===null?0:Number(after);if(!Number.isSafeInteger(offset)||offset<0)throw Error("Invalid catalog cursor.");
+ const ids=index.ids.filter(id=>!campaign||index.assignments[id]===campaign);
+ const selected=ids.slice(offset,offset+25);
+ const variants=(scanned?selected.flatMap(id=>{const v=scanned.find(x=>x.id===id);return v?[v]:[];}):await getIndexedVariants(selected,api)).filter(v=>!campaign||v.campaign?.value===campaign);
+ const next=offset+selected.length;
+ return {nodes:variants,pageInfo:{hasNextPage:next<ids.length,endCursor:next<ids.length?String(next):null},indexed,builtAt:index.builtAt,total:ids.length,missing:selected.length-variants.length,warning};
 }
-export async function campaignVariantsForDisplay(handle,api=admin){
- const catalog=await readConfiguredCatalog(api);
- if(!catalog.indexed)return {indexed:false,variants:[]};
- return {indexed:true,variants:catalog.variants.filter(v=>v.campaign?.value===handle),builtAt:catalog.builtAt,missing:catalog.missing};
-}
+export async function readConfiguredCatalog(api=admin){const index=await catalogIndexInfo(api);if(!index)return {variants:[],indexed:false,builtAt:null,missing:0};const variants=await getIndexedVariants(index.ids,api);return {variants,indexed:true,builtAt:index.builtAt,missing:index.ids.length-variants.length};}
+export async function campaignVariantsForDisplay(handle,api=admin){const index=await catalogIndexInfo(api);if(!index)return {indexed:false,count:null};return {indexed:true,count:index.ids.filter(id=>index.assignments[id]===handle).length};}
 // Batch verification for read-only procurement lists. Full financial reconciliation and exports
 // still call getRequest() and verify all required evidence at the point of action.
 export async function procurementPage(after=null,api=admin){
