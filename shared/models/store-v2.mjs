@@ -1,4 +1,4 @@
-import {admin,mutation,cents,format,csvCell} from './preorders.mjs';
+import {admin,mutation,cents,format,csvCell} from './shopify.mjs';
 import {atomicWrite,readPrivate,privateWrite} from './storage.mjs';
 export const PRODUCT_TAG='aura-preorder-v2',ORDER_TAG='aura-preorder-order-v2',EXPORT_TAG='aura-preorder-export-v2',NS='custom',PRODUCT_KEY='aura_preorder_v2',COLLECTION_KEY='aura_preorder_campaign_v2',ORDER_KEY='aura_preorder_order_v2';
 const SETTINGS='store_v2_settings',COLLECTIONS='store_v2_collections';
@@ -17,9 +17,10 @@ export function isProduct(p){return p?.tags?.includes(PRODUCT_TAG)&&readJson(p.c
 export function isCampaign(c){return readJson(c?.config)?.version===2;}
 export const productConfig=p=>readJson(p?.config);
 export const campaignConfig=c=>readJson(c?.config);
-export async function settings(api=admin){const p=await readPrivate(api,[SETTINGS]);return {defaultRate:50,dueInDays:30,publicationId:'',approved:false,provider:'',dueInDays:30,...p.fields[0].value};}
+export async function settings(api=admin){const p=await readPrivate(api,[SETTINGS]);return {defaultRate:50,dueInDays:30,publicationId:'',approved:false,provider:'',...p.fields[0].value};}
 export async function saveSettings(input,api=admin){
  const p=await readPrivate(api,[SETTINGS]),old=p.fields[0].value||{};
+ if(input.publicationId&&!(await publications(api)).some(x=>x.id===input.publicationId))throw Error('Select the actual Online Store publication.');
  const due=Number(input.dueInDays);if(![7,15,30,45,60,90].includes(due))throw Error('Choose a supported net payment period.');
  const value={...old,defaultRate:positiveRate(input.defaultRate),dueInDays:due,publicationId:input.publicationId?gid(input.publicationId,'Publication'):'',provider:['shopify_payments','paypal_express'].includes(input.provider)?input.provider:'',approved:false};
  await atomicWrite(api,[privateWrite(p.owner,p.fields[0],value)]);return value;
@@ -27,7 +28,7 @@ export async function saveSettings(input,api=admin){
 // Native purchase options require approval and a supported gateway, not Shopify Plus.
 export async function checkoutReadiness(api=admin){
  const s=await settings(api),{shop,currentAppInstallation}=await api('query PurchaseOptionReadiness{shop{currencyCode plan{publicDisplayName}} currentAppInstallation{accessScopes{handle}}}');
- const scopes=currentAppInstallation.accessScopes.map(x=>x.handle),configured=!!s.publicationId&&['shopify_payments','paypal_express'].includes(s.provider)&&['read_purchase_options','write_purchase_options','read_publications','write_publications','write_orders'].every(x=>scopes.includes(x));
+ const scopes=currentAppInstallation.accessScopes.map(x=>x.handle),configured=shop.currencyCode==='BDT'&&!!s.publicationId&&['shopify_payments','paypal_express'].includes(s.provider)&&['read_purchase_options','write_purchase_options','read_publications','write_publications','write_orders'].every(x=>scopes.includes(x));
  return {ready:configured&&s.approved===true,configured,reason:configured?s.approved?'Ready':'Complete gateway, order tagging and checkout acceptance.':'Configure a supported payment provider, Online Store publication and purchase-option API access.',settings:s,currency:shop.currencyCode,plan:shop.plan.publicDisplayName};
 }
 export async function approveCheckout(ack,api=admin){
@@ -55,7 +56,7 @@ export async function getProduct(id,api=admin){gid(id,'Product');const {product:
 export async function createProduct(title,api=admin){
  title=String(title||'').trim();if(!title||title.length>255)throw Error('Enter a product title.');
  const s=await settings(api);
- const input={title,status:'DRAFT',tags:[PRODUCT_TAG],templateSuffix:'aura-preorder-v2',metafields:[{namespace:NS,key:PRODUCT_KEY,type:'json',value:JSON.stringify({version:2,enabled:false,rate:s.defaultRate,campaignId:null,arrival:'',opens:'',closes:'',dueInDays:s.dueInDays})},{namespace:'seo',key:'hidden',type:'number_integer',value:'1'}]};
+ const input={title,status:'DRAFT',requiresSellingPlan:true,tags:[PRODUCT_TAG],templateSuffix:'aura-preorder-v2',metafields:[{namespace:NS,key:PRODUCT_KEY,type:'json',value:JSON.stringify({version:2,enabled:false,rate:s.defaultRate,campaignId:null,arrival:'',opens:'',closes:'',dueInDays:s.dueInDays})},{namespace:'seo',key:'hidden',type:'number_integer',value:'1'}]};
  return mutation(await api('mutation StoreProductCreate($product:ProductCreateInput!){productCreate(product:$product){product{id title} userErrors{field message}}}',{product:input}),'productCreate').product;
 }
 export async function listCampaigns(after=null,api=admin){
@@ -102,11 +103,15 @@ export async function publishProduct(id,api=admin){
  if(!cfg.campaignId)throw Error('Assign a preorder campaign.');
  const c=await getCampaign(cfg.campaignId,api),cc=campaignConfig(c);if(!c.products.nodes.some(x=>x.id===p.id)||c.products.pageInfo.hasNextPage||c.products.nodes.some(x=>!isProduct(x)))throw Error('Review campaign membership.');
  const opens=dateOnly(cc.opens),closes=dateOnly(cc.closes),today=new Date(Date.now()+21600000).toISOString().slice(0,10);if(today<opens||today>closes)throw Error('Activate products during the campaign window. Close or pause them in Shopify when the campaign ends.');if(closes<opens||!cc.arrival)throw Error('Complete the campaign schedule and expected arrival.');
- const plan=await ensureSellingPlan(p,positiveRate(cc.rate),ready.settings.dueInDays,api),value={version:2,enabled:true,rate:positiveRate(cc.rate),campaignId:c.id,arrival:cc.arrival,opens,closes,dueInDays:ready.settings.dueInDays,...plan};
+ const plan=await ensureSellingPlan(p,positiveRate(cc.rate),ready.settings.dueInDays,api);
+ // Record the plan ID while still draft, so a failed activation never creates duplicate plans.
+ const planCfg={...cfg,...plan,rate:positiveRate(cc.rate),dueInDays:ready.settings.dueInDays,enabled:false};
+ await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,planCfg,p.config)]);
+ const fresh=await getProduct(p.id,api),value={version:2,enabled:true,rate:positiveRate(cc.rate),campaignId:c.id,arrival:cc.arrival,opens,closes,dueInDays:ready.settings.dueInDays,...plan};
  // Only explicitly app-created products are affected. Never change ready-stock variants.
  mutation(await api('mutation PreorderInventoryPolicy($id:ID!,$variants:[ProductVariantsBulkInput!]!){productVariantsBulkUpdate(productId:$id,variants:$variants){product{id} userErrors{field message}}}',{id:p.id,variants:p.variants.nodes.map(v=>({id:v.id,inventoryPolicy:'CONTINUE'}))}),'productVariantsBulkUpdate');
  // Require the real purchase option; direct add-to-cart without it cannot buy the product.
- await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,value,p.config)]);
+ await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,value,fresh.config)]);
  try{
  mutation(await api('mutation PreorderActivate($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id:p.id,status:'ACTIVE',requiresSellingPlan:true,templateSuffix:'aura-preorder-v2'}}),'productUpdate');
  for(const resource of [c.id,p.id])mutation(await api('mutation PublishPreorder($id:ID!,$input:[PublicationInput!]!){publishablePublish(id:$id,input:$input){userErrors{field message}}}',{id:resource,input:[{publicationId:ready.settings.publicationId}]}),'publishablePublish');
@@ -116,7 +121,7 @@ export async function publishProduct(id,api=admin){
 export async function pauseProduct(id,api=admin){const p=await getProduct(id,api);await atomicWrite(api,[jsonField(id,PRODUCT_KEY,{...productConfig(p),enabled:false},p.config)]);mutation(await api('mutation PausePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'DRAFT'}}),'productUpdate');}
 export async function archiveProduct(id,api=admin){await pauseProduct(id,api);mutation(await api('mutation ArchivePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'ARCHIVED'}}),'productUpdate');}
 
-const orderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id paymentTermsType paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
+const orderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
 export function orderConfig(o){const c=readJson(o.config);return c?.version===2?c:{version:2,stage:null,events:[],export:null};}
 export function orderProof(o){
  if(!o?.tags?.includes(ORDER_TAG)||!o.lineItems?.nodes?.length||o.lineItems.pageInfo?.hasNextPage)return null;
@@ -130,8 +135,8 @@ export function financials(o){
  // Native selling plan determines the actual checkout charge. The sum below is a conservative
  // merchandise advance minimum, not a replacement for Shopify's tax/shipping/payment schedule.
  const required=proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*planRate(l)/100),0);
- const verified=!proof.mixed&&!o.test&&!o.cancelledAt&&received>=required&&required>0&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
- return {original,total,received,outstanding,required,verified,mixed:proof.mixed,review:proof.mixed||o.test||received>original||received<0};
+ const verified=!!o.paymentTerms?.id&&!proof.mixed&&!o.test&&!o.cancelledAt&&received>=required&&required>0&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
+ return {original,total,received,outstanding,required,verified,mixed:proof.mixed,review:proof.mixed||o.test||!o.paymentTerms?.id||received>original||received<0};
 }
 export function orderStatus(o){
  if(o.cancelledAt)return 'Cancelled';const c=orderConfig(o),f=financials(o);
@@ -150,22 +155,24 @@ export async function setOrderStatus(id,target,api=admin){
  const at=new Date().toISOString(),next={...old,version:2,stage:target,events:[...(old.events||[]),{from:orderStatus(o),to:target,at}].slice(-100)};
  await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config)]);return target;
 }
-export function exportRevision(o){
- const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding,o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);
-}
+export function exportRevision(o){const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding,o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);}
 export function exportRowsV2(o){
  const f=financials(o),s=orderStatus(o),revision=exportRevision(o);
  const proof=orderProof(o);if(proof.mixed)throw Error('Mixed preorder and ready-stock order requires manual review before export.');return proof.lines.map((l,i)=>({order:o.name,orderId:o.id,lineKey:l.id,revision,status:s,vendor:l.vendor||'',sku:l.sku||'',product:l.title,variant:l.variantTitle||'',quantity:l.currentQuantity??l.quantity,unitBDT:(minor(l.originalUnitPriceSet)/100).toFixed(2),lineBDT:(minor(l.discountedTotalSet)/100).toFixed(2),advanceBDT:i===0?(f.received/100).toFixed(2):'',balanceBDT:i===0?(f.outstanding/100).toFixed(2):'',createdAt:o.createdAt}));
 }
 export function csvV2(orders){const rows=orders.flatMap(exportRowsV2);if(!rows.length)return '';return [Object.keys(rows[0]).map(csvCell).join(','),...rows.map(r=>Object.values(r).map(csvCell).join(','))].join('\r\n');}
-export function exportStatus(o){const e=orderConfig(o).export;if(!e)return 'Not exported';if(e.revision!==exportRevision(o))return 'Update required';return e.state==='done'?'Exported':'Queued';}
+// Export is orthogonal to lifecycle. Flow receives a compact immutable snapshot, then
+// writes a separate receipt and removes the queue tag after Google Sheets succeeds.
+// Native scheduled Flow is available on ordinary plans; no HTTP action or external DB.
+export function exportStatus(o){const e=readJson(o.exportQueue),receipt=readJson(o.exportReceipt);if(!e)return 'Not exported';if(e.revision!==exportRevision(o))return 'Update required';return receipt?.token===e.token?'Exported':'Queued';}
 export async function queueExport(id,api=admin){
- const o=await getOrder(id,api),c=orderConfig(o),revision=exportRevision(o);if(financials(o).mixed)throw Error('Mixed order requires review.');if(c.export?.state==='done'&&c.export.revision===revision)return 'Exported';
- await atomicWrite(api,[jsonField(id,ORDER_KEY,{...c,export:{state:'queued',revision,queuedAt:new Date().toISOString()}},o.config)]);
- // Adding a tag starts the merchant's Shopify Flow. Never mark exported before acknowledgement.
- if(o.tags.includes(EXPORT_TAG))mutation(await api('mutation ExportRetry($id:ID!,$tags:[String!]!){tagsRemove(id:$id,tags:$tags){userErrors{message field}}}',{id,tags:[EXPORT_TAG]}),'tagsRemove');
- mutation(await api('mutation ExportQueue($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message field}}}',{id,tags:[EXPORT_TAG]}),'tagsAdd');return 'Queued';
+ const o=await getOrder(id,api),f=financials(o);if(f.mixed||f.review)throw Error('Order payment or classification requires review.');
+ const revision=exportRevision(o),old=readJson(o.exportQueue);
+ if(old&&exportStatus(o)==='Queued')throw Error('An export is already queued. Check Shopify Flow before retrying.');
+ if(old&&exportStatus(o)==='Exported')return 'Exported';
+ const token=Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),rows=exportRowsV2(o).map(row=>Object.fromEntries(Object.entries(row).map(([k,val])=>[k,typeof val==='string'&&/^[\s]*[=+\-@]/.test(val)?"'"+val:val])));
+ await atomicWrite(api,[jsonField(id,'aura_preorder_export_queue_v2',{version:2,token,revision,rows,queuedAt:new Date().toISOString()},o.exportQueue)]);
+ mutation(await api('mutation ExportQueue($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message field}}}',{id,tags:[EXPORT_TAG]}),'tagsAdd');
+ return 'Queued';
 }
-export async function pendingExport(id,api=admin){const o=await getOrder(id,api),e=orderConfig(o).export;if(e?.state!=='queued'||e.revision!==exportRevision(o))throw Error('Export selection changed; queue again.');return {id,revision:e.revision,rows:exportRowsV2(o)};}
-export async function acknowledgeExport(id,revision,api=admin){const o=await getOrder(id,api),c=orderConfig(o),e=c.export;if(e?.revision!==revision||revision!==exportRevision(o))throw Error('Export revision changed; queue again.');if(e.state==='done')return true;if(e.state!=='queued')throw Error('Not queued.');await atomicWrite(api,[jsonField(id,ORDER_KEY,{...c,export:{...e,state:'done',exportedAt:new Date().toISOString()}},o.config)]);return true;}
 export async function bulk(ids,action,api=admin){if(!Array.isArray(ids)||!ids.length||ids.length>100)throw Error('Select 1–100 records.');const results=[];for(const id of [...new Set(ids)]){try{await action(id,api);results.push({id,ok:true});}catch(e){results.push({id,ok:false,error:e.message});}}return results;}
