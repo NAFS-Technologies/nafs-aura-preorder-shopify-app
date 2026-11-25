@@ -10,11 +10,16 @@ const moneyFields = "shopMoney { amount currencyCode }";
 const transactionFields="id name cancelledAt test tags customAttributes{key value} displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}";
 const variantFields = "id title sku price image { url altText } inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor handle status featuredImage { url altText } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
 const draftFields = "id name createdAt status invoiceSentAt tags email customer {id} shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
+const adminWriteListeners=new Set();
+export function subscribeAdminWrites(listener){adminWriteListeners.add(listener);return ()=>adminWriteListeners.delete(listener);}
 export async function admin(query, variables = {}) {
-  const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
-  const body = await res.json();
-  if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
-  return body.data;
+  const writes=/^\s*mutation\b/.test(query);
+  try{
+    const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
+    const body = await res.json();
+    if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
+    return body.data;
+  }finally{if(writes)for(const listener of adminWriteListeners){try{listener();}catch{}}}
 }
 export function mutation(data, key) {
   const payload = data[key];
@@ -70,6 +75,9 @@ export async function configureVariant(v,enabled,campaign,options={},api=admin) 
   if(!enabled&&(!["pre-order","preorder"].includes(v.fulfillment?.value)||!v.campaign?.value||v.campaign.value==="none"))throw new Error("This variant was not explicitly configured for preorder.");
   const fields=[{ownerId:v.id,namespace:NS,key:"fulfillment_type",type:"single_line_text_field",value:enabled?"pre-order":"temporarily-unavailable",compareDigest:v.fulfillment?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_campaign",type:"single_line_text_field",value:enabled?campaign:"none",compareDigest:v.campaign?.compareDigest??null}];
   fields.push({ownerId:v.id,namespace:NS,key:"aura_preorder_display",type:"json",value:JSON.stringify(cfg||{state:"closed"}),compareDigest:v.display?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:override,compareDigest:v.rate?.compareDigest??null});
+  const index=await storage.readPrivate(api,["catalog_index_v1"]),f=index.fields[0],current=f.value;
+  const ids=new Set(Array.isArray(current?.ids)?current.ids:[]),assignments={...(current?.assignments||{})};if(enabled){ids.add(v.id);assignments[v.id]=campaign;}else{ids.delete(v.id);delete assignments[v.id];}
+  fields.push(storage.privateWrite(index.owner,f,{version:1,complete:catalogIndexValid(current),ids:[...ids],assignments,builtAt:current?.builtAt||null,updatedAt:new Date().toISOString()}));
   await storage.atomicWrite(api,fields);
 }
 export async function setProductRate(productId,rate,api=admin){const value=Number(rate||0);if(value)rateOf(value);const {product}=await api("query ProductRate($id:ID!){product(id:$id){id rate:metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest}}}",{id:productId});if(!product)throw Error("Product unavailable.");await storage.atomicWrite(api,[{ownerId:product.id,namespace:NS,key:"aura_preorder_rate",type:"number_integer",value:String(value),compareDigest:product.rate?.compareDigest??null}]);}
@@ -246,16 +254,77 @@ export function exportRows(drafts) {
 
 // Read only: scan lightweight assignment data once, then fetch full data only for assigned/explicit preorder variants.
 // Does not rely on merchant-enabled metafield filtering, which can otherwise silently return unfiltered results.
-export async function configuredVariants(api=admin){
-  let after=null,ids=[],seen=new Set(),pages=0;
+export async function configuredVariants(api=admin,{onProgress}={}){
+  let after=null,ids=[],seen=new Set(),pages=0,checked=0;
   do{
     if(++pages>250)throw Error("Catalog exceeds the supported 25,000-variant scan limit. Contact support.");
-    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
+    const {productVariants:p}=await api('query ConfiguredVariants($after:String){productVariants(first:100,after:$after,reverse:true){nodes{id campaign:metafield(namespace:"custom",key:"aura_preorder_campaign"){value} fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value} product{fulfillment:metafield(namespace:"custom",key:"fulfillment_type"){value}}} pageInfo{hasNextPage endCursor}}}',{after});
     for(const v of p.nodes){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");if((v.campaign?.value&&v.campaign.value!=="none"||["preorder","pre-order"].includes(state))&&!seen.has(v.id)){ids.push(v.id);seen.add(v.id);}}
+    checked+=p.nodes.length;onProgress?.({checked,found:ids.length});
     const next=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;
     if(p.pageInfo.hasNextPage&&(!next||next===after))throw Error("Shopify catalog pagination could not continue.");
     after=next;
   }while(after);
   const rows=[];for(let i=0;i<ids.length;i+=50)rows.push(...await getVariants(ids.slice(i,i+50),api));
   return rows;
+}
+
+// Compact admin index projection. Full getRequest remains the authority for actions.
+export async function listAdminRequests(after=null,api=admin){
+ const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG});
+ return {...p,nodes:p.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d))};
+}
+
+const CATALOG_KEY="catalog_index_v1";
+const gidPattern=/^gid:\/\/shopify\/ProductVariant\/\d+$/;
+function isConfigured(v){const state=String(v.fulfillment?.value||v.product?.fulfillment?.value||"").trim().toLowerCase().replace(/[_ ]/g,"-");return (v.campaign?.value&&v.campaign.value!=="none")||["preorder","pre-order"].includes(state);}
+export function catalogIndexValid(value){return value?.version===1&&value.complete===true&&Array.isArray(value.ids)&&value.ids.length<=25000&&value.assignments&&typeof value.assignments==="object"&&value.ids.every(id=>gidPattern.test(id)&&Object.hasOwn(value.assignments,id));}
+export async function getIndexedVariants(ids,api=admin){
+ const rows=[];
+ for(let i=0;i<ids.length;i+=50){const batch=ids.slice(i,i+50),data=await api("query IndexedVariants($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{"+variantFields+"}}}",{ids:batch});const found=new Map(data.nodes.filter(v=>v?.id).map(v=>[v.id,v]));rows.push(...batch.flatMap(id=>found.has(id)&&isConfigured(found.get(id))?[found.get(id)]:[]));}
+ return rows;
+}
+const indexState=async api=>storage.readPrivate(api,[CATALOG_KEY]);
+const temporaryCatalog=new WeakMap();
+export async function reconcileCatalogIndex(api=admin,{onProgress,allowUnpersisted=false}={}){
+ const p=await indexState(api);
+ const variants=(await configuredVariants(api,{onProgress})).filter(isConfigured),ids=[...new Set(variants.map(v=>v.id))],assignments=Object.fromEntries(variants.map(v=>[v.id,v.campaign?.value&&v.campaign.value!=="none"?v.campaign.value:null]));
+ const now=new Date().toISOString(),index={version:1,complete:true,ids,assignments,builtAt:now,updatedAt:now};
+ try{await storage.atomicWrite(api,[storage.privateWrite(p.owner,p.fields[0],index)]);temporaryCatalog.delete(api);return {variants,indexed:true,index,builtAt:now,warning:null};}
+ catch(e){if(!allowUnpersisted)throw e;const result={variants,indexed:false,index,builtAt:now,warning:"The catalog was read, but its lookup could not be saved. Reconcile the catalog to improve subsequent loads."};temporaryCatalog.set(api,{result,at:Date.now()});return result;}
+}
+export async function catalogIndexInfo(api=admin){const {fields}=await indexState(api),index=fields[0].value;return catalogIndexValid(index)?index:null;}
+// An existing merchant is bootstrapped automatically on the first catalog visit. The only write
+// is a private app-owned index of variant IDs/campaign handles. Concurrent configuration wins
+// through CAS; if saving the index fails, the freshly scanned variants are still displayed.
+export async function catalogPage(after=null,api=admin,{campaign="",onProgress}={}){
+ let index=await catalogIndexInfo(api),scanned=null,indexed=!!index,warning=null;
+ if(!index){const previous=temporaryCatalog.get(api);const result=after&&previous&&Date.now()-previous.at<60000?previous.result:await reconcileCatalogIndex(api,{onProgress,allowUnpersisted:true});index=result.index;scanned=result.variants;indexed=result.indexed;warning=result.warning;}
+ const parts=after===null?[]:String(after).split("|"),offset=after===null?0:Number(parts[1]);if(after!==null&&parts[0]!==index.updatedAt)throw Error("The catalog changed. Refresh to continue.");if(!Number.isSafeInteger(offset)||offset<0)throw Error("Invalid catalog cursor.");
+ const ids=index.ids.filter(id=>!campaign||index.assignments[id]===campaign);
+ const selected=ids.slice(offset,offset+25);
+ const variants=(scanned?selected.flatMap(id=>{const v=scanned.find(x=>x.id===id);return v?[v]:[];}):await getIndexedVariants(selected,api)).filter(v=>!campaign||v.campaign?.value===campaign);
+ const next=offset+selected.length;
+ return {nodes:variants,pageInfo:{hasNextPage:next<ids.length,endCursor:next<ids.length?index.updatedAt+"|"+next:null},indexed,builtAt:index.builtAt,total:ids.length,missing:selected.length-variants.length,warning};
+}
+export async function readConfiguredCatalog(api=admin){const index=await catalogIndexInfo(api);if(!index)return {variants:[],indexed:false,builtAt:null,missing:0};const variants=await getIndexedVariants(index.ids,api);return {variants,indexed:true,builtAt:index.builtAt,missing:index.ids.length-variants.length};}
+export async function campaignVariantsForDisplay(handle,api=admin){const index=await catalogIndexInfo(api);if(!index)return {indexed:false,count:null};return {indexed:true,count:index.ids.filter(id=>index.assignments[id]===handle).length};}
+// Batch verification for read-only procurement lists. Full financial reconciliation and exports
+// still call getRequest() and verify all required evidence at the point of action.
+export async function procurementPage(after=null,api=admin){
+ const page=await listAdminRequests(after,api),candidates=page.nodes.filter(d=>["confirmed","completed"].includes(recordOf(d).status));
+ const ids=[...new Set(candidates.map(d=>recordOf(d).paymentDraftId).filter(Boolean))],payments=new Map();
+ if(ids.length){
+  const result=await api('query PaymentSummaries($ids:[ID!]!){nodes(ids:$ids){... on DraftOrder{id tags status order{id name cancelledAt test displayFinancialStatus netPaymentSet{shopMoney{amount currencyCode}}}}}}',{ids});
+  for(const payment of result.nodes)if(payment?.id)payments.set(payment.id,payment);
+ }
+ const missing=candidates.filter(d=>{const r=recordOf(d);return r.mode==="native"&&r.paymentDraftId&&!payments.has(r.paymentDraftId);});
+ for(let i=0;i<missing.length;i+=5){const batch=missing.slice(i,i+5),variables=Object.fromEntries(batch.map((d,j)=>["q"+j,"tag:"+PAYMENT_TAG+" tag:"+recordOf(d).reference]));const defs=batch.map((_,j)=>"$q"+j+":String!").join(",");const fields=batch.map((_,j)=>"p"+j+":orders(first:10,query:$q"+j+"){nodes{id name tags cancelledAt test displayFinancialStatus customAttributes{key value} netPaymentSet{shopMoney{amount currencyCode}}}}").join(" ");const response=await api("query MissingDepositSummaries("+defs+"){"+fields+"}",variables);for(const [j,d] of batch.entries()){const r=recordOf(d),matches=(response["p"+j]?.nodes||[]).filter(o=>o.tags.includes(PAYMENT_TAG)&&o.tags.includes(r.reference)&&o.customAttributes.some(a=>a.key==="Aura request draft"&&a.value===d.id));if(matches.length===1)payments.set(r.paymentDraftId,{id:r.paymentDraftId,tags:[PAYMENT_TAG,r.reference],status:"COMPLETED",order:matches[0]});}}
+ const records=[],failures=[];
+ for(const draft of candidates){const r=recordOf(draft);let d=draft;
+  if(r.mode==="native"){const payment=payments.get(r.paymentDraftId);if(!payment||!payment.tags.includes(PAYMENT_TAG)||!payment.tags.includes(r.reference)){failures.push(r.reference);continue;}d={...draft,payment};}
+  const status=statusOf(d);
+  if(["Confirmed","Completed"].includes(status))records.push(d);else failures.push(r.reference);
+ }
+ return {nodes:records,pageInfo:page.pageInfo,failures,scanned:page.nodes.length};
 }
