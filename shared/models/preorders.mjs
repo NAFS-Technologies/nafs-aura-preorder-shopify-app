@@ -74,7 +74,7 @@ export async function saveCampaign(c) {
   const rate=rateOf(c.rate);
   if(!c.name?.trim()||!Number.isFinite(Date.parse(c.opens_at))||!Number.isFinite(Date.parse(c.closes_at))||Date.parse(c.opens_at)>=Date.parse(c.closes_at)||!["draft","active","closed"].includes(c.state))throw new Error("Campaign name, valid dates and status are required.");
   if(!c.arrival?.trim())throw new Error("Add an approved arrival estimate.");
-  const fields=Object.entries({name:c.name.trim(),opens_at:new Date(c.opens_at).toISOString(),closes_at:new Date(c.closes_at).toISOString(),arrival:c.arrival.trim(),rate:String(rate),state:c.state,terms:c.terms?.trim()||""}).map(([key,value])=>({key,value}));
+  const fields=Object.entries({name:c.name.trim(),opens_at:new Date(c.opens_at).toISOString(),closes_at:new Date(c.closes_at).toISOString(),arrival:c.arrival.trim(),rate:String(rate),state:c.state,terms:c.terms?.trim()||"",preapproved:String(c.preapproved===true||c.preapproved==="true")}).map(([key,value])=>({key,value}));
   if(c.id)return mutation(await admin("mutation EditCampaign($id:ID!,$input:MetaobjectUpdateInput!){metaobjectUpdate(id:$id,metaobject:$input){metaobject{id} userErrors{message field}}}",{id:c.id,input:{fields}}),"metaobjectUpdate").metaobject;
   return mutation(await admin("mutation NewCampaign($input:MetaobjectCreateInput!){metaobjectCreate(metaobject:$input){metaobject{id} userErrors{message field}}}",{input:{type:"$app:campaign",fields}}),"metaobjectCreate").metaobject;
 }
@@ -102,9 +102,9 @@ export function statusOf(d,now=Date.now()) {
     return "Confirmed";
   }
   if(r.status==="payment_setup")return "Payment review";
+  if(d.payment?.order||r.status==="expiry_review")return "Payment review";
   if(r.status==="cancelled")return "Cancelled";
   if(r.status==="expired")return "Expired";
-  if(d.payment?.order||r.status==="expiry_review")return "Payment review";
   if(r.deadline&&Date.parse(r.deadline)<=now)return "Expiry review";
   return r.status==="awaiting_deposit"?"Awaiting deposit":"Awaiting review";
 }
@@ -121,7 +121,7 @@ export async function createRequest(text,api=admin) {
     if(!eligible(v)||!campaignOpen(c))throw new Error("A variant is not currently eligible for preorder: "+v.product.title+" / "+v.title);
     const price=cents(v.price),rate=rateOf(c.rate);
     if(price<=0)throw new Error("A variant has no valid price.");
-    return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,arrival:c.arrival,terms:c.terms||""};
+    return {id:i.variantId,quantity:i.quantity,title:v.product.title,variant:v.title,vendor:v.product.vendor,sku:v.sku||"",unitCents:price,rate,campaign:c.handle,arrival:c.arrival,terms:c.terms||"",directApproval:c.preapproved==="true"};
   });
   const totalCents=lines.reduce((s,l)=>s+l.unitCents*l.quantity,0);
   const depositCents=lines.reduce((s,l)=>s+Math.round(l.unitCents*l.quantity*l.rate/100),0);
@@ -197,7 +197,7 @@ export async function closeRequest(d,status,reason) {
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
 export function exportRows(drafts) {
   const rows=[["Reference","Line key","Designer","SKU","Variant","Product","Quantity","Unit BDT","Line BDT","Request deposit BDT","Request received BDT","Request balance BDT","Campaign","Arrival","Confirmation date"]];
-  for(const d of drafts){const r=recordOf(d);if(!r||r.status!=="confirmed"||!r.confirmedAt||r.receivedCents<r.depositCents||d.order||d.status==="COMPLETED")continue;
+  for(const d of drafts){const r=recordOf(d);if(!r||r.status!=="confirmed"||!r.confirmedAt||r.receivedCents<r.depositCents||d.order||d.status==="COMPLETED"||statusOf(d)!=="Confirmed")continue;
     for(const [index,l] of r.items.entries())rows.push([r.reference,r.reference+"-"+(index+1),l.vendor,l.sku,l.variant,l.title,l.quantity,(l.unitCents/100).toFixed(2),(l.unitCents*l.quantity/100).toFixed(2),...(index===0?[(r.depositCents/100).toFixed(2),(r.receivedCents/100).toFixed(2),((r.totalCents-r.receivedCents)/100).toFixed(2)]:["","",""]),l.campaign,l.arrival,r.confirmedAt]);
   }
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");

@@ -58,3 +58,26 @@ required = true
 [metaobjects.app.campaign.fields.terms]
 name = "Terms"
 type = "multi_line_text_field"
+
+[metaobjects.app.campaign.fields.preapproved]
+name = "Supplier preapproved"
+type = "boolean"
+
+[metaobjects.app.intake]
+name = "Aura request intake lock"
+access.admin = "merchant_read"
+access.storefront = "none"
+
+[metaobjects.app.intake.fields.proof_hash]
+name = "Request proof hash"
+type = "single_line_text_field"
+required = true
+
+[metaobjects.app.intake.fields.draft_gid]
+name = "Shopify draft GID"
+type = "single_line_text_field"
+
+[metaobjects.app.intake.fields.created_at]
+name = "Created"
+type = "date_time"
+required = true
