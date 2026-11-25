@@ -1,14 +1,8 @@
 import '@shopify/ui-extensions';
 
 //@ts-ignore
-declare module './src/Bulk.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.product-index.selection-action.render').Api;
-  const globalThis: { shopify: typeof shopify };
-}
-
-//@ts-ignore
-declare module './src/Collection.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.collection-details.action.render').Api;
+declare module './src/Product.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-details.block.render').Api;
   const globalThis: { shopify: typeof shopify };
 }
 
@@ -19,8 +13,14 @@ declare module './src/Variant.jsx' {
 }
 
 //@ts-ignore
-declare module './src/Product.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.product-details.block.render').Api;
+declare module './src/Bulk.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-index.selection-action.render').Api;
+  const globalThis: { shopify: typeof shopify };
+}
+
+//@ts-ignore
+declare module './src/Collection.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.collection-details.action.render').Api;
   const globalThis: { shopify: typeof shopify };
 }
 
@@ -43,14 +43,20 @@ declare module './src/Draft.jsx' {
 }
 
 //@ts-ignore
-declare module './src/Context.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.product-index.selection-action.render').Api;
+declare module './src/ProductConfig.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-details.action.render').Api;
+  const globalThis: { shopify: typeof shopify };
+}
+
+//@ts-ignore
+declare module './src/VariantConfig.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-variant-details.action.render').Api;
   const globalThis: { shopify: typeof shopify };
 }
 
 //@ts-ignore
 declare module './src/Context.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.collection-details.action.render').Api;
+  const shopify: import('@shopify/ui-extensions/admin.product-details.block.render').Api;
   const globalThis: { shopify: typeof shopify };
 }
 
@@ -62,7 +68,13 @@ declare module './src/Context.jsx' {
 
 //@ts-ignore
 declare module './src/Context.jsx' {
-  const shopify: import('@shopify/ui-extensions/admin.product-details.block.render').Api;
+  const shopify: import('@shopify/ui-extensions/admin.product-index.selection-action.render').Api;
+  const globalThis: { shopify: typeof shopify };
+}
+
+//@ts-ignore
+declare module './src/Context.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.collection-details.action.render').Api;
   const globalThis: { shopify: typeof shopify };
 }
 
@@ -85,13 +97,13 @@ declare module './src/Context.jsx' {
 }
 
 //@ts-ignore
-declare module './src/ProductConfig.jsx' {
- const shopify: import('@shopify/ui-extensions/admin.product-details.action.render').Api;
- const globalThis: { shopify: typeof shopify };
+declare module './src/Context.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-details.action.render').Api;
+  const globalThis: { shopify: typeof shopify };
 }
 
 //@ts-ignore
-declare module './src/VariantConfig.jsx' {
- const shopify: import('@shopify/ui-extensions/admin.product-variant-details.action.render').Api;
- const globalThis: { shopify: typeof shopify };
+declare module './src/Context.jsx' {
+  const shopify: import('@shopify/ui-extensions/admin.product-variant-details.action.render').Api;
+  const globalThis: { shopify: typeof shopify };
 }

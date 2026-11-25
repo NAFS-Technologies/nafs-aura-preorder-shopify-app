@@ -66,6 +66,7 @@ module = "./src/Draft.jsx"
 [[extensions]]
 name = "Configure preorder"
 handle = "aura-preorder-product-config"
+uid = "359edd32-4536-ad8e-cb12-c9c5961a14645d6600ad"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.product-details.action.render"
@@ -74,6 +75,7 @@ module = "./src/ProductConfig.jsx"
 [[extensions]]
 name = "Configure variant preorder"
 handle = "aura-preorder-variant-config"
+uid = "b99bff4f-ef14-017e-bfaa-d037c5acdd2835856bf4"
 type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.product-variant-details.action.render"
