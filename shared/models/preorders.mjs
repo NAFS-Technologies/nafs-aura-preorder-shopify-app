@@ -10,11 +10,16 @@ const moneyFields = "shopMoney { amount currencyCode }";
 const transactionFields="id name cancelledAt test tags customAttributes{key value} displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}";
 const variantFields = "id title sku price image { url altText } inventoryPolicy inventoryQuantity inventoryItem { tracked } product { id title vendor handle status featuredImage { url altText } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value } } fulfillment: metafield(namespace:\"custom\",key:\"fulfillment_type\") { value compareDigest } campaign: metafield(namespace:\"custom\",key:\"aura_preorder_campaign\") { value compareDigest } display: metafield(namespace:\"custom\",key:\"aura_preorder_display\") {value compareDigest} rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value compareDigest} productRate: product { rate: metafield(namespace:\"custom\",key:\"aura_preorder_rate\"){value} }";
 const draftFields = "id name createdAt status invoiceSentAt tags email customer {id} shippingAddress { name address1 address2 city phone } totalPriceSet { "+moneyFields+" } amountDueNowSet { "+moneyFields+" } record: metafield(namespace:\"custom\",key:\"aura_preorder_record\") { value compareDigest }";
+const adminWriteListeners=new Set();
+export function subscribeAdminWrites(listener){adminWriteListeners.add(listener);return ()=>adminWriteListeners.delete(listener);}
 export async function admin(query, variables = {}) {
-  const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
-  const body = await res.json();
-  if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
-  return body.data;
+  const writes=/^\s*mutation\b/.test(query);
+  try{
+    const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
+    const body = await res.json();
+    if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
+    return body.data;
+  }finally{if(writes)for(const listener of adminWriteListeners){try{listener();}catch{}}}
 }
 export function mutation(data, key) {
   const payload = data[key];
@@ -258,4 +263,10 @@ export async function configuredVariants(api=admin){
   }while(after);
   const rows=[];for(let i=0;i<ids.length;i+=50)rows.push(...await getVariants(ids.slice(i,i+50),api));
   return rows;
+}
+
+// Compact admin index projection. Full getRequest remains the authority for actions.
+export async function listAdminRequests(after=null,api=admin){
+ const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG});
+ return {...p,nodes:p.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d))};
 }
