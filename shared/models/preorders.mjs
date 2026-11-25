@@ -109,7 +109,7 @@ export async function listRequests(after=null,api=admin,customerId=null) {
   return {...draftOrders,nodes:draftOrders.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d)&&(!customerId||d.customer?.id===customerId))};
 }
 export async function getRequest(id,api=admin) {
-  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name}}}",{id});
+  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name} lineItems(first:25){nodes{variant{id image{url altText} product{id title featuredImage{url altText}}}}}}}",{id});
   if(!d?.tags.includes(REQUEST_TAG)||!recordOf(d))throw new Error("Preorder not found.");
   const r=recordOf(d);
   if(r.paymentDraftId){
@@ -271,7 +271,7 @@ export async function configuredVariants(api=admin,{onProgress}={}){
 
 // Compact admin index projection. Full getRequest remains the authority for actions.
 export async function listAdminRequests(after=null,api=admin){
- const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG});
+ const {draftOrders:p}=await api('query AdminRequests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{id name createdAt status tags email customer{id} shippingAddress{name} order{id name} record:metafield(namespace:"custom",key:"aura_preorder_record"){value}} pageInfo{hasNextPage endCursor}}}',{after,q:"tag:"+REQUEST_TAG});
  return {...p,nodes:p.nodes.filter(d=>d.tags.includes(REQUEST_TAG)&&recordOf(d))};
 }
 

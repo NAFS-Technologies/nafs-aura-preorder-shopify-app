@@ -10,7 +10,7 @@ import {Analytics} from './pages/Analytics.jsx';
 function NotFound(){return <s-page heading="Page not found"><s-link slot="breadcrumb-actions" href="/">Preorders</s-link><s-section><s-paragraph>This page is unavailable. Return to the preorder list.</s-paragraph><s-button href="/">Preorders</s-button></s-section></s-page>;}
 export default async()=>{render(<App/>,document.body);};
 function App(){return <LocationProvider><s-app-nav>
-<s-link href="/campaigns">Campaigns</s-link><s-link href="/products">Preorder variants</s-link><s-link href="/exports">Procurement</s-link><s-link href="/history">History</s-link><s-link href="/analytics">Analytics</s-link><s-link href="/settings">Settings</s-link>
+<s-link href="/campaigns">Campaigns</s-link><s-link href="/products">Preorder variants</s-link><s-link href="/exports">Procurement</s-link><s-link href="/analytics">Analytics</s-link><s-link href="/settings">Settings</s-link>
 </s-app-nav><ErrorBoundary><Router>
 <Route path="/" component={RequestIndex}/><Route path="/new/import" component={ImportRequest}/><Route path="/new" component={StaffCreate}/>
 <Route path="/request/:id/:action" component={RequestJourney}/><Route path="/request/:id" component={RequestDetail}/>

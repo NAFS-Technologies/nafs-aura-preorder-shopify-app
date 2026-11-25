@@ -26,7 +26,7 @@ export function RequestIndex(){
  const tableRows=visible.map(d=>{const r=m.recordOf(d),status=m.statusOf(d),pay=paymentDisplay(r,status),deadline=deadlineDisplay(r,status);return {key:d.id,linkId:'preorder-'+shortId(d.id),cells:[
  <s-link id={'preorder-'+shortId(d.id)} href={'/request/'+shortId(d.id)}>{displayReference(r.reference)}</s-link>,
  <s-text color="subdued">{formatDate(d.createdAt)}</s-text>,
- <s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>,
+ {d.customer?.id?<s-link href={'shopify:admin/customers/'+shortId(d.customer.id)}>{d.shippingAddress?.name||d.email||'Customer'}</s-link>:<s-text>{d.shippingAddress?.name||d.email||'Guest'}</s-text>},
  <s-stack gap="none"><Badge status={status}/>{r.customerCancellationRequestedAt&&!CLOSED_REQUESTS.includes(status)?<s-text color="subdued">Cancellation requested</s-text>:null}</s-stack>,
  m.format(life.payableTotal(r)),
  <s-stack gap="none"><s-text>{pay.cents===null?pay.label:m.format(pay.cents)}</s-text>{pay.cents!==null?<s-text color="subdued">{pay.label}</s-text>:null}{pay.detail?<s-text color="subdued">{pay.detail}</s-text>:null}</s-stack>,
@@ -34,7 +34,7 @@ export function RequestIndex(){
  ]};});
  const designerOptions=[...new Set(rows.flatMap(d=>m.recordOf(d)?.items.map(l=>l.vendor).filter(Boolean)||[]))].sort();
  return <s-page heading="Preorders" inlineSize="large">
- <Button slot="primary-action" primary href="/new">Create preorder</Button><Button slot="secondary-actions" href="/new/import">Import request</Button><Button slot="secondary-actions" onClick={list.reload} busy={list.loading}>Refresh</Button>
+ <Button slot="primary-action" primary href="/new">Create preorder</Button><Button slot="secondary-actions" href="/new/import">Import request</Button><Button slot="secondary-actions" href="/history">History</Button><Button slot="secondary-actions" onClick={list.reload} busy={list.loading}>Refresh</Button>
  <ErrorBanner error={list.error}/>{viewError?<s-banner tone="warning">{viewError}</s-banner>:null}
  <LocalTable columns={['Preorder','Date','Customer',{label:'Status',listSlot:'inline'},{label:'Value',format:'currency',listSlot:'labeled'},{label:'Payment',format:'base',listSlot:'labeled'},'Deadline']} rows={tableRows} busy={list.loading} error={!!list.error} label="Preorders" nextPage={{hasNext:page?.hasNextPage,load:list.more}} resetKey={JSON.stringify(filter)+'|'+query}
  filters={<s-stack gap="base"><ViewGroup value={filter.status} options={viewsTop} onChange={setStatus}/><s-grid gridTemplateColumns="minmax(0, 1fr) auto auto" gap="small" alignItems="center"><Search label="Search preorders" placeholder="Search by preorder, customer or product" value={query} onChange={setQuery}/><Button commandFor="request-filters" command="--show" onClick={()=>{setDraft({...filter});setName(selectedView);}}>Filters{chips.length?' ('+chips.length+')':''}</Button><Button commandFor="request-views" command="--show" onClick={()=>setName(selectedView)}>Views</Button></s-grid>{selectedView?<s-text color="subdued">View: {selectedView}</s-text>:null}<FilterChips items={chips} clear={clear}/></s-stack>}
