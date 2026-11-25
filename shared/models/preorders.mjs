@@ -1,4 +1,6 @@
 export const TAG = "aura-preorder";
+export const PAYMENT_TAG = "aura-preorder-payment";
+export const REQUEST_TAG = "aura-preorder-request";
 export const NS = "custom";
 export const RECORD = "aura_preorder_record";
 export const API_VERSION = "2026-07";
@@ -47,7 +49,7 @@ export function parseIntake(text) {
 export async function getVariants(ids, api=admin) {
   const data=await api("query Variants($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant {"+variantFields+"}}}",{ids});
   if(data.nodes.some(v=>!v)||data.nodes.length!==ids.length)throw new Error("A selected variant no longer exists.");
-  return data.nodes;
+  const byId=new Map(data.nodes.map(v=>[v.id,v]));return ids.map(id=>{if(!byId.has(id))throw new Error("Variant no longer exists.");return byId.get(id);});
 }
 export async function shopInfo(api=admin) {return (await api("query Shop{shop { currencyCode plan {shopifyPlus publicDisplayName}}}")).shop;}
 export async function searchVariants(q,after=null) {
@@ -56,6 +58,7 @@ export async function searchVariants(q,after=null) {
 export async function configureVariant(v,enabled,campaign) {
   if(enabled&&(!v.inventoryItem?.tracked||v.inventoryPolicy!=="DENY"||!Number.isInteger(v.inventoryQuantity)||v.inventoryQuantity>0||v.product.status!=="ACTIVE"))throw new Error("Use an active, tracked, zero-stock DENY variant before enabling preorder. No inventory changes were made.");
   if(enabled&&!campaign)throw new Error("Select an active campaign.");
+  if(!enabled&&(!["pre-order","preorder"].includes(v.fulfillment?.value)||!v.campaign?.value||v.campaign.value==="none"))throw new Error("This variant was not explicitly configured for preorder.");
   const fields=[{ownerId:v.id,namespace:NS,key:"fulfillment_type",type:"single_line_text_field",value:enabled?"pre-order":"temporarily-unavailable",compareDigest:v.fulfillment?.compareDigest??null},{ownerId:v.id,namespace:NS,key:"aura_preorder_campaign",type:"single_line_text_field",value:enabled?campaign:"none",compareDigest:v.campaign?.compareDigest??null}];
   mutation(await admin("mutation Configure($input:[MetafieldsSetInput!]!){metafieldsSet(metafields:$input){metafields{id} userErrors{message field}}}",{input:fields}),"metafieldsSet");
 }
@@ -77,24 +80,31 @@ export async function saveCampaign(c) {
 }
 export function recordOf(d) {try {const r=JSON.parse(d?.record?.value);return r?.version===1&&r?.reference&&Array.isArray(r.items)?r:null;}catch{return null;}}
 export async function listRequests(after=null,api=admin) {
-  const {draftOrders}=await api("query Requests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{"+draftFields+"} pageInfo{hasNextPage endCursor}}}",{after,q:"tag:"+TAG});
+  const {draftOrders}=await api("query Requests($after:String,$q:String!){draftOrders(first:25,after:$after,query:$q,reverse:true){nodes{"+draftFields+"} pageInfo{hasNextPage endCursor}}}",{after,q:"tag:"+REQUEST_TAG});
   return {...draftOrders,nodes:draftOrders.nodes.filter(d=>d.tags.includes(TAG)&&recordOf(d))};
 }
 export async function getRequest(id,api=admin) {
-  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" invoiceUrl order{id name cancelledAt test displayFinancialStatus netPaymentSet{"+moneyFields+"} totalOutstandingSet{"+moneyFields+"}}}}",{id});
-  if(!d?.tags.includes(TAG)||!recordOf(d))throw new Error("Preorder not found.");
+  const {draftOrder:d}=await api("query Request($id:ID!){draftOrder(id:$id){"+draftFields+" order{id name}}}",{id});
+  if(!d?.tags.includes(REQUEST_TAG)||!recordOf(d))throw new Error("Preorder not found.");
+  const r=recordOf(d);
+  if(r.paymentDraftId){
+    const {draftOrder:payment}=await api("query Payment($id:ID!){draftOrder(id:$id){id name status tags invoiceUrl invoiceSentAt totalPriceSet{"+moneyFields+"} amountDueNowSet{"+moneyFields+"} order{id name cancelledAt test displayFinancialStatus netPaymentSet{"+moneyFields+"} transactions(first:50){id kind status processedAt test manualPaymentGateway amountSet{"+moneyFields+"}}}}}",{id:r.paymentDraftId});
+    if(payment&&(!payment.tags.includes(PAYMENT_TAG)||!payment.tags.includes(r.reference)))throw new Error("Linked payment record mismatch.");
+    d.payment=payment;
+  }
   return d;
 }
 export function statusOf(d,now=Date.now()) {
   const r=recordOf(d);if(!r)return "Review required";
-  if(d.order||d.status==="COMPLETED"){
-    const p=d.order?.netPaymentSet?.shopMoney;
-    if(!d.order||d.order.test||d.order.cancelledAt||p?.currencyCode!=="BDT"||!["PAID","PARTIALLY_PAID"].includes(d.order.displayFinancialStatus)||!r.deadline||Date.parse(r.deadline)<now&&r.status!=="confirmed")return "Payment review";
-    return cents(p.amount)>=r.depositCents?"Confirmed":"Payment review";
+  if(d.order||d.status==="COMPLETED")return "Payment review";
+  if(r.status==="confirmed"){
+    if(r.mode==="native"&&d.payment!==undefined&&(!d.payment?.order||d.payment.order.cancelledAt||d.payment.order.test||d.payment.order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(d.payment.order.netPaymentSet.shopMoney.amount)<r.depositCents))return "Payment review";
+    return "Confirmed";
   }
-  if(r.status==="confirmed")return "Confirmed";
+  if(r.status==="payment_setup")return "Payment review";
   if(r.status==="cancelled")return "Cancelled";
   if(r.status==="expired")return "Expired";
+  if(d.payment?.order||r.status==="expiry_review")return "Payment review";
   if(r.deadline&&Date.parse(r.deadline)<=now)return "Expiry review";
   return r.status==="awaiting_deposit"?"Awaiting deposit":"Awaiting review";
 }
@@ -117,7 +127,7 @@ export async function createRequest(text,api=admin) {
   const depositCents=lines.reduce((s,l)=>s+Math.round(l.unitCents*l.quantity*l.rate/100),0);
   const r={version:1,reference:p.reference,items:lines,totalCents,depositCents,receivedCents:0,status:"review",deadline:null,exportedAt:null,events:[{action:"Request received",at:new Date().toISOString()}]};
   const [firstName,...last]=p.name.split(/\s+/);
-  const input={email:p.email,shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
+  const input={email:p.email,shippingAddress:{firstName,lastName:last.join(" "),address1:p.address,city:p.city,countryCode:"BD",phone:p.phone},lineItems:lines.map(l=>({variantId:l.id,quantity:l.quantity})),tags:[TAG,REQUEST_TAG,p.reference,"aura-preorder-review"],note:"PREORDER REQUEST — do not fulfil. "+p.reference,acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,metafields:[{namespace:NS,key:RECORD,type:"json",value:JSON.stringify(r)}]};
   return mutation(await api("mutation CreateRequest($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name} userErrors{message field}}}",{input}),"draftOrderCreate").draftOrder;
 }
 export async function updateRecord(d,changes,action,api=admin) {
@@ -137,36 +147,47 @@ export async function setException(d,amount,reason) {
   if(r.status!=="review"||d.order||d.invoiceSentAt||!reason.trim()||depositCents>=r.depositCents)throw new Error("A lower deposit and an approval reason are required before opening payment.");
   await updateRecord(d,{depositCents,exceptionReason:reason.trim().slice(0,250)},"Deposit exception approved");
 }
-export async function openNative(d) {
-  d=await getRequest(d.id);const r=recordOf(d);
-  if(d.order||d.status==="COMPLETED"||r.status!=="review"||d.invoiceSentAt||r.depositCents<=0)throw new Error("Only new requests with a positive deposit are eligible.");
-  if(!(await shopInfo()).plan.shopifyPlus)throw new Error("Native percentage deposits require Shopify Plus.");
+// Actual merchandise stays in a separate unpaid draft, never invoiced.
+export async function openNative(d,api=admin) {
+  d=await getRequest(d.id,api);const r=recordOf(d);
+  if(d.order||d.status==="COMPLETED"||r.status!=="review"||r.paymentDraftId||r.depositCents<=0)throw new Error("Only new requests with a positive deposit are eligible.");
+  if((await shopInfo(api)).currencyCode!=="BDT")throw new Error("Deposit invoices require BDT.");
   const total=d.totalPriceSet.shopMoney;
-  if(total.currencyCode!=="BDT"||cents(total.amount)!==r.totalCents)throw new Error("Draft total differs from merchandise value. Review shipping/tax before invoicing.");
-  const rates=new Set(r.items.map(l=>l.rate));
-  if(rates.size!==1||r.exceptionReason)throw new Error("Native invoices require a single configured percentage; use the approved manual route for exceptions.");
-  const rate=rateOf(r.items[0].rate);
-  const {paymentTermsTemplates:terms}=await admin("query Terms{paymentTermsTemplates(paymentTermsType:FULFILLMENT){id}}");
-  if(terms.length!==1)throw new Error("Due on fulfilment terms are unavailable.");
-  const updated=mutation(await admin("mutation Deposit($id:ID!,$input:DraftOrderInput!){draftOrderUpdate(id:$id,input:$input){draftOrder{id amountDueNowSet{shopMoney{amount currencyCode}}} userErrors{message field}}}",{id:d.id,input:{deposit:{percentage:rate},paymentTerms:{paymentTermsTemplateId:terms[0].id}}}),"draftOrderUpdate").draftOrder;
-  if(updated.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(updated.amountDueNowSet.shopMoney.amount)!==r.depositCents)throw new Error("Shopify deposit differs from the request. Invoice NOT sent; reconcile in the native draft.");
-  d=await getRequest(d.id);
-  await updateRecord(d,{status:"awaiting_deposit",deadline:new Date(Date.now()+86400000).toISOString(),mode:"native"},"Native deposit prepared");
+  if(total.currencyCode!=="BDT"||cents(total.amount)!==r.totalCents)throw new Error("Merchandise draft total differs from the quoted merchandise amount. Review taxes and shipping first.");
+  const deadline=new Date(Date.now()+86400000).toISOString();
+  await updateRecord(d,{status:"payment_setup",mode:"native",deadline},"Deposit invoice setup started",api);
+  const payment=mutation(await api("mutation DepositInvoice($input:DraftOrderInput!){draftOrderCreate(input:$input){draftOrder{id name amountDueNowSet{shopMoney{amount currencyCode}} totalPriceSet{shopMoney{amount currencyCode}}} userErrors{message field}}}",{input:{
+    email:d.email, tags:[TAG,PAYMENT_TAG,r.reference],note:"Advance deposit only. No merchandise dispatch. Preorder "+r.reference,
+    customAttributes:[{key:"Aura preorder",value:r.reference},{key:"Aura request draft",value:d.id}],
+    acceptAutomaticDiscounts:false,allowDiscountCodesInCheckout:false,
+    lineItems:[{title:"Advance deposit — "+r.reference,quantity:1,originalUnitPriceWithCurrency:{amount:(r.depositCents/100).toFixed(2),currencyCode:"BDT"},requiresShipping:false,taxable:false}]
+  }}),"draftOrderCreate").draftOrder;
+  d=await getRequest(d.id,api);
+  const amounts=[payment.amountDueNowSet.shopMoney,payment.totalPriceSet.shopMoney];
+  const exact=amounts.every(p=>p.currencyCode==="BDT"&&cents(p.amount)===r.depositCents);
+  await updateRecord(d,{paymentDraftId:payment.id,status:exact?"awaiting_deposit":"payment_setup"},"Deposit invoice created"+(exact?"":" — amount mismatch, invoice blocked"),api);
+  if(!exact)throw new Error("Native deposit-only invoice does not match the amount. Invoice NOT sent.");
 }
-export async function sendInvoice(d) {
-  d=await getRequest(d.id);const r=recordOf(d);
-  if(d.order||d.status==="COMPLETED"||r.mode!=="native"||r.status!=="awaiting_deposit"||Date.parse(r.deadline)<=Date.now()||d.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(d.amountDueNowSet.shopMoney.amount)!==r.depositCents)throw new Error("Invoice cannot be sent safely.");
-  mutation(await admin("mutation Invoice($id:ID!,$email:EmailInput!){draftOrderInvoiceSend(id:$id,email:$email){draftOrder{id invoiceSentAt} userErrors{message field}}}",{id:d.id,email:{subject:"Aura preorder "+r.reference+" — deposit due",customMessage:"Complete your deposit before "+r.deadline+" (UTC). This confirms a preorder request, not immediate dispatch. Remaining balance is payable later."}}),"draftOrderInvoiceSend");
+export async function sendInvoice(d,api=admin) {
+  d=await getRequest(d.id,api);const r=recordOf(d),payment=d.payment;
+  if(d.order||!payment||payment.order||payment.status==="COMPLETED"||r.mode!=="native"||r.status!=="awaiting_deposit"||Date.parse(r.deadline)<=Date.now()||payment.amountDueNowSet.shopMoney.currencyCode!=="BDT"||cents(payment.amountDueNowSet.shopMoney.amount)!==r.depositCents||payment.totalPriceSet.shopMoney.currencyCode!=="BDT"||cents(payment.totalPriceSet.shopMoney.amount)!==r.depositCents)throw new Error("Invoice cannot be sent safely.");
+  mutation(await api("mutation Invoice($id:ID!,$email:EmailInput!){draftOrderInvoiceSend(id:$id,email:$email){draftOrder{id invoiceSentAt} userErrors{message field}}}",{id:payment.id,email:{subject:"Aura preorder "+r.reference+" — deposit due",customMessage:"Complete your advance deposit before "+new Date(r.deadline).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})+" Bangladesh time. This is a deposit only, not an order for immediate dispatch. Remaining merchandise balance: "+format(r.totalCents-r.depositCents)+" plus approved delivery charges."}}),"draftOrderInvoiceSend");
 }
 export async function verifyManual(d,amount,reference) {
   d=await getRequest(d.id);const r=recordOf(d);const received=cents(amount);
   if(d.order||d.status==="COMPLETED"||r.status!=="awaiting_deposit"||r.mode!=="manual"||!reference.trim()||Date.parse(r.deadline)<=Date.now()||received<r.depositCents||received>r.totalCents)throw new Error("Verify the deadline, amount and settlement reference. Late payments require reconciliation.");
   await updateRecord(d,{receivedCents:received,paymentReference:reference.trim().slice(0,100),status:"confirmed",confirmedAt:new Date().toISOString()},"Manual settlement verified by staff; no Shopify paid status changed");
 }
-export async function reconcileNative(d) {
-  d=await getRequest(d.id);const r=recordOf(d),p=d.order?.netPaymentSet?.shopMoney;
-  if(r.mode!=="native"||r.status!=="awaiting_deposit"||!d.order||d.order.test||d.order.cancelledAt||!["PAID","PARTIALLY_PAID"].includes(d.order.displayFinancialStatus)||p?.currencyCode!=="BDT"||cents(p.amount)<r.depositCents||cents(p.amount)>r.totalCents||Date.parse(r.deadline)<=Date.now())throw new Error("Not an eligible on-time, verified native payment. Reconcile exceptions manually.");
-  await updateRecord(d,{status:"confirmed",receivedCents:cents(p.amount),confirmedAt:new Date().toISOString()},"Shopify settled payment verified");
+export function settledOnTime(order,r) {
+  if(!order||order.test||order.cancelledAt||order.displayFinancialStatus!=="PAID"||order.netPaymentSet?.shopMoney?.currencyCode!=="BDT"||cents(order.netPaymentSet.shopMoney.amount)!==r.depositCents||!r.deadline)return false;
+  const deadline=Date.parse(r.deadline);if(!Number.isFinite(deadline))return false;
+  const receipts=(order.transactions||[]).filter(t=>!t.test&&!t.manualPaymentGateway&&t.status==="SUCCESS"&&["SALE","CAPTURE"].includes(t.kind)&&t.amountSet?.shopMoney?.currencyCode==="BDT"&&Number.isFinite(Date.parse(t.processedAt))&&Date.parse(t.processedAt)<=deadline);
+  return receipts.reduce((sum,t)=>sum+cents(t.amountSet.shopMoney.amount),0)>=r.depositCents;
+}
+export async function reconcileNative(d,api=admin) {
+  d=await getRequest(d.id,api);const r=recordOf(d),order=d.payment?.order;
+  if(d.order||r.mode!=="native"||r.status!=="awaiting_deposit"||!settledOnTime(order,r))throw new Error("No exact, on-time verified deposit transaction. Review gateway settlement or refund manually.");
+  await updateRecord(d,{status:"confirmed",receivedCents:r.depositCents,confirmedAt:new Date().toISOString(),paymentOrderId:order.id},"Shopify deposit-only order verified; merchandise request remains separate",api);
 }
 export async function closeRequest(d,status,reason) {
   d=await getRequest(d.id);const r=recordOf(d);
@@ -176,7 +197,7 @@ export async function closeRequest(d,status,reason) {
 export function csvCell(v) {let s=String(v??"");if(/^[\s]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
 export function exportRows(drafts) {
   const rows=[["Reference","Line key","Designer","SKU","Variant","Product","Quantity","Unit BDT","Line BDT","Request deposit BDT","Request received BDT","Request balance BDT","Campaign","Arrival","Confirmation date"]];
-  for(const d of drafts){const r=recordOf(d);if(!r||r.status!=="confirmed"||!r.confirmedAt||r.receivedCents<r.depositCents)continue;
+  for(const d of drafts){const r=recordOf(d);if(!r||r.status!=="confirmed"||!r.confirmedAt||r.receivedCents<r.depositCents||d.order||d.status==="COMPLETED")continue;
     for(const [index,l] of r.items.entries())rows.push([r.reference,r.reference+"-"+(index+1),l.vendor,l.sku,l.variant,l.title,l.quantity,(l.unitCents/100).toFixed(2),(l.unitCents*l.quantity/100).toFixed(2),...(index===0?[(r.depositCents/100).toFixed(2),(r.receivedCents/100).toFixed(2),((r.totalCents-r.receivedCents)/100).toFixed(2)]:["","",""]),l.campaign,l.arrival,r.confirmedAt]);
   }
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");
