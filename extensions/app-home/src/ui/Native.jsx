@@ -20,9 +20,11 @@ export function useTask(){
 export const toast=message=>{try{shopify.toast?.show?.(message);}catch{}};
 export function submitForm(e,task,fn){e?.preventDefault?.();const p=task.run(fn,{propagate:true});e?.waitUntil?.(p);return p;}
 export function useResource(load,key){
- const [data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[revision,setRevision]=useState(0);
- useEffect(()=>{let alive=true;setLoading(true);setError('');setData(null);Promise.resolve().then(load).then(v=>{if(alive)setData(v);}).catch(e=>{if(alive)setError(e?.message||'Unable to load this resource.');}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[key,revision]);
- return {data,loading,error,reload:()=>setRevision(x=>x+1),setData};
+ const [snapshot,setSnapshot]=useState({key:null,data:null,loading:true,error:''}),[revision,setRevision]=useState(0);
+ const activeKey=String(key)+'|'+revision;
+ useEffect(()=>{let alive=true;setSnapshot({key:activeKey,data:null,loading:true,error:''});Promise.resolve().then(load).then(data=>{if(alive)setSnapshot({key:activeKey,data,loading:false,error:''});}).catch(e=>{if(alive)setSnapshot({key:activeKey,data:null,loading:false,error:e?.message||'Unable to load this resource.'});});return()=>{alive=false;};},[activeKey]);
+ const state=snapshot.key===activeKey?snapshot:{data:null,loading:true,error:''};
+ return {...state,reload:()=>setRevision(x=>x+1),setData:data=>setSnapshot({key:activeKey,data,loading:false,error:''})};
 }
 export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction}){
  const headers=columns.map((c,i)=>typeof c==='string'?{label:c,listSlot:i===0?'primary':i===1?'secondary':'labeled'}:c);
