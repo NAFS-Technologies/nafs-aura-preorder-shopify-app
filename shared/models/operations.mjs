@@ -93,6 +93,7 @@ export function groupProcurement(orders){
   if(state.issues.some(i=>i.status==='Open'))excluded.push({id:order.id,name:order.name,reason:'Open issue — review before purchasing'});
   for(const item of receivingLines(order)){
    const line=item.line;if(!item.required&&!item.received)continue;
+   if(item.overReceived)excluded.push({id:order.id,name:order.name,reason:'Received quantity exceeds current order quantity — review before purchasing'});
    // Never merge deleted variants or similar-looking products by name/SKU alone.
    const key=line.variant?.id||line.id;
    let g=groups.get(key);
@@ -112,7 +113,11 @@ export async function operationalReport(from,to,api=admin){
  // Read authoritative order details before grouping. Errors are displayed and never counted as zero.
  for(let i=0;i<candidates.length;i+=4){
   const results=await Promise.all(candidates.slice(i,i+4).map(async row=>{try{return {order:await getOrder(row.id,api)}}catch(e){return {error:{id:row.id,name:row.name,reason:e.message}}}}));
-  for(const result of results)if(result.order)orders.push(result.order);else unavailable.push(result.error);
+  for(const result of results){
+   if(result.error){unavailable.push(result.error);continue;}
+   const order=result.order;if(!eligibleForReceiving(order)){if(!order.cancelledAt&&!order.test&&orderStatus(order)!=='Delivered')unavailable.push({id:order.id,name:order.name,reason:'Payment or eligibility changed; review the order.'});continue;}
+   orders.push(order);
+  }
  }
  const result=groupProcurement(orders);
  return {...result,unavailable,verifiedOrders:orders.filter(eligibleForReceiving).length};

@@ -1,0 +1,15 @@
+api_version = "2026-10"
+
+[[extensions]]
+type = "ui_extension"
+name = "Preorder progress"
+handle = "preorder-customer-progress"
+
+[[extensions.targeting]]
+target = "customer-account.order-status.block.render"
+module = "./src/OrderStatus.jsx"
+
+[[extensions.metafields]]
+namespace = "$app"
+key = "preorder_progress"
+owner_type = "ORDER"

@@ -1,6 +1,7 @@
 import {admin,mutation,cents,format,csvCell,toMinor} from './shopify.mjs';
 import {atomicWrite,readPrivate,privateWrite} from './storage.mjs';
 import {orderQuery,productSort,plainDescription} from './native-report.mjs';
+import {progressRecord} from './customer-progress.mjs';
 export const PRODUCT_TAG='aura-preorder-v2',ORDER_TAG='aura-preorder-order-v2',EXPORT_TAG='aura-preorder-export-v2',NS='custom',PRODUCT_KEY='aura_preorder_v2',COLLECTION_KEY='aura_preorder_campaign_v2',ORDER_KEY='aura_preorder_order_v2';
 const SETTINGS='store_v2_settings',COLLECTIONS='store_v2_collections';
 export const STATES=['Pending','Request confirmed','Confirmed','Arrived','Delivered','Cancelled'];
@@ -98,6 +99,7 @@ export async function recoverCampaign(id,api=admin){const c=await getCampaign(id
 export async function updateCampaign(id,input,api=admin,expectedDigest){
  const c=await getCampaign(id,api);
  if(expectedDigest!==undefined&&(c.config?.compareDigest??null)!==expectedDigest)throw Error('This campaign changed elsewhere. Refresh before editing.');
+ if(campaignConfig(c).closingAt)throw Error('Finish closing the campaign before editing its schedule.');
  const opens=dateOnly(input.opens),closes=dateOnly(input.closes);if(closes<opens)throw Error('Closing date must not precede opening date.');
  if(!String(input.arrival||'').trim())throw Error('Enter the expected arrival.');
  const config={...campaignConfig(c),version:2,rate:positiveRate(input.rate),opens,closes,arrival:String(input.arrival).trim().slice(0,150)};
@@ -108,6 +110,7 @@ export async function updateCampaign(id,input,api=admin,expectedDigest){
 export async function assignCampaign(productId,campaignId,api=admin){
  const p=await getProduct(productId,api),cfg=productConfig(p);if(cfg.enabled)throw Error('Pause the product before changing campaign.');
  const c=campaignId?await getCampaign(campaignId,api):null;
+ if(c&&campaignConfig(c).closingAt)throw Error('Finish closing the campaign before assigning products.');
  if(c&&c.products.nodes.some(p=>!isProduct(p)))throw Error('This campaign contains ordinary products. Remove them first.');
  if(c&&c.products.pageInfo.hasNextPage)throw Error('Campaign exceeds current supported membership review size.');
  // Add new membership first. A failure never enables the product.
@@ -124,14 +127,21 @@ export async function ensureLandingCollection(api=admin){
 }
 export async function publishProduct(id,api=admin){
  const p=await getProduct(id,api),cfg=productConfig(p),ready=await checkoutReadiness(api);
- if(!ready.ready)throw Error(ready.reason);if(p.status==='ACTIVE'&&cfg.enabled)return true;if(p.status!=='DRAFT')throw Error('Set the product to Draft before activation.');
+ if(!ready.ready)throw Error(ready.reason);
+ if(p.status!=='DRAFT'&&!(p.status==='ACTIVE'&&cfg.enabled))throw Error('Set the product to Draft before activation.');
  if(!p.featuredImage||!p.variants.nodes.length||p.variants.pageInfo.hasNextPage||p.variants.nodes.some(v=>!v.inventoryItem?.requiresShipping||toMinor(v.price,p.currency)<=0))throw Error('Add media and a positive price to all physical variants (maximum 100).');
  if(!cfg.campaignId)throw Error('Assign a preorder campaign.');
  const c=await getCampaign(cfg.campaignId,api),cc=campaignConfig(c);if(!c.products.nodes.some(x=>x.id===p.id)||c.products.pageInfo.hasNextPage||c.products.nodes.some(x=>!isProduct(x)))throw Error('Review campaign membership.');
- if(cc.closedAt)throw Error('This campaign is closed. Reopen it explicitly before activation.');
- const opens=dateOnly(cc.opens),closes=dateOnly(cc.closes),today=shopDay(ready.timezone);if(today<opens||today>closes)throw Error('Activate products during the campaign window. Close or pause them in Shopify when the campaign ends.');if(closes<opens||!cc.arrival)throw Error('Complete the campaign schedule and expected arrival.');
+ if(cc.closedAt||cc.closingAt)throw Error('This campaign is closing or closed. Complete closure and reopen it explicitly before activation.');
+ const {opens,closes}=effectiveProductWindow(cfg,cc),today=shopDay(ready.timezone),effective=effectiveProductTerms(cfg,cc);
+ if(today<opens||today>closes)throw Error('Activate products during the configured window. Pause them in Shopify when the window ends.');
+ if(!effective.arrival)throw Error('Complete the expected arrival.');
+ const verifyCampaign=async()=>{
+  const fresh=await getCampaign(c.id,api),policy=campaignConfig(fresh);
+  if(policy.closedAt||policy.closingAt||fresh.config?.compareDigest!==c.config?.compareDigest||fresh.products.pageInfo.hasNextPage||!fresh.products.nodes.some(x=>x.id===p.id)||fresh.products.nodes.some(x=>!isProduct(x)))throw Error('Campaign changed during activation. Review its status and retry.');
+ };
+ if(p.status==='ACTIVE'&&cfg.enabled){await verifyCampaign();return true;}
  const catalogId=await ensureLandingCollection(api);
- const effective=effectiveProductTerms(cfg,cc);
  const plan=await ensureSellingPlan(p,effective.rate,ready.settings.dueInDays,api);
  // Record the plan ID while still draft, so a failed activation never creates duplicate plans.
  const planCfg={...cfg,...plan,rate:effective.rate,dueInDays:ready.settings.dueInDays,enabled:false};
@@ -140,10 +150,13 @@ export async function publishProduct(id,api=admin){
  // Only explicitly app-created products are affected. Never change ready-stock variants.
  mutation(await api('mutation PreorderInventoryPolicy($id:ID!,$variants:[ProductVariantsBulkInput!]!){productVariantsBulkUpdate(productId:$id,variants:$variants){product{id} userErrors{field message}}}',{id:p.id,variants:p.variants.nodes.map(v=>({id:v.id,inventoryPolicy:'CONTINUE'}))}),'productVariantsBulkUpdate');
  // Require the real purchase option; direct add-to-cart without it cannot buy the product.
+ await verifyCampaign();
  await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,value,fresh.config)]);
  try{
+ await verifyCampaign();
  mutation(await api('mutation PreorderActivate($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id:p.id,status:'ACTIVE',requiresSellingPlan:true,templateSuffix:'aura-preorder-v2'}}),'productUpdate');
  for(const resource of [catalogId,c.id,p.id])mutation(await api('mutation PublishPreorder($id:ID!,$input:[PublicationInput!]!){publishablePublish(id:$id,input:$input){userErrors{field message}}}',{id:resource,input:[{publicationId:ready.settings.publicationId}]}),'publishablePublish');
+ await verifyCampaign();
  }catch(e){try{await pauseProduct(p.id,api);}catch(rollback){throw Error('Activation failed: '+e.message+'. Recovery also failed: '+rollback.message+'. Check the product status in Shopify immediately.');}throw e;}
  return true;
 }
@@ -158,7 +171,8 @@ export async function pauseProduct(id,api=admin){
 export async function archiveProduct(id,api=admin){const p=await getProduct(id,api);if(p.status==='ARCHIVED')return true;await pauseProduct(id,api);mutation(await api('mutation ArchivePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'ARCHIVED'}}),'productUpdate');}
 
 const operationField=' operations:metafield(namespace:"custom",key:"aura_preorder_operations_v1"){value compareDigest} ';
-const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
+const customerField=' customerProgress:metafield(namespace:"$app",key:"preorder_progress"){value compareDigest} ';
+const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+customerField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
 // List uses Shopify's tag from the Order created Flow and its native financial status.
 // Full line-level evidence is fetched only for detail, mutations and export.
 const summaryOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus customer{id displayName} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField;
@@ -195,7 +209,7 @@ export function transitionAllowed(o,target){const from=orderStatus(o);return ['C
 export async function setOrderStatus(id,target,api=admin){
  const o=await getOrder(id,api),old=orderConfig(o);if(!transitionAllowed(o,target))throw Error('Only the next operational status is allowed after advance verification.');
  const at=new Date().toISOString(),next={...old,version:2,stage:target,events:[...(old.events||[]),{from:orderStatus(o),to:target,at}].slice(-100)};
- await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config)]);return target;
+ await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config),customerProgressField(o,target,at)]);return target;
 }
 export function exportSummary(o){const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding]);}
 export function exportRevision(o){return JSON.stringify([exportSummary(o),o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);}
@@ -226,6 +240,11 @@ export function effectiveProductTerms(cfg,campaign){
  const override=cfg?.overrides||{};
  return {rate:positiveRate(override.rate??campaign.rate),arrival:String(override.arrival||campaign.arrival||'').trim().slice(0,150)};
 }
+export function effectiveProductWindow(cfg,campaign){
+ const start=dateOnly(campaign.opens),end=dateOnly(campaign.closes),opens=cfg?.overrides?.opens?dateOnly(cfg.overrides.opens):start,closes=cfg?.overrides?.closes?dateOnly(cfg.overrides.closes):end;
+ if(start>end||opens<start||closes>end||opens>closes)throw Error('Product dates must fall within the campaign window.');
+ return {opens,closes};
+}
 export async function updateProductTerms(id,input,expectedDigest,api=admin){
  const p=await getProduct(id,api),cfg=productConfig(p);
  if(p.status!=='DRAFT'||cfg.enabled)throw Error('Set this preorder product to Draft before editing its terms.');
@@ -233,6 +252,9 @@ export async function updateProductTerms(id,input,expectedDigest,api=admin){
  const overrides={};
  if(String(input.rate??'').trim())overrides.rate=positiveRate(input.rate);
  if(String(input.arrival??'').trim())overrides.arrival=String(input.arrival).trim().slice(0,150);
+ if(input.opens)overrides.opens=dateOnly(input.opens);
+ if(input.closes)overrides.closes=dateOnly(input.closes);
+ if(overrides.opens||overrides.closes){if(!cfg.campaignId)throw Error('Assign a configured campaign before setting product dates.');const campaign=await getCampaign(cfg.campaignId,api);effectiveProductWindow({overrides},campaignConfig(campaign));}
  await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,{...cfg,overrides},p.config)]);
  return overrides;
 }
@@ -248,24 +270,44 @@ export async function duplicateDraft(id,kind,api=admin){
  throw Error('Unsupported resource type.');
 }
 export async function closeCampaign(id,expectedDigest,api=admin){
- const c=await getCampaign(id,api),cfg=campaignConfig(c);
+ let c=await getCampaign(id,api),cfg=campaignConfig(c);
  if((c.config?.compareDigest??null)!==expectedDigest)throw Error('Campaign changed elsewhere. Refresh before closing.');
- if(c.products.pageInfo.hasNextPage||c.products.nodes.some(p=>!isProduct(p)||productConfig(p).campaignId!==id))throw Error('Review campaign membership before closing.');
+ const validateMembers=x=>{if(x.products.pageInfo.hasNextPage||x.products.nodes.some(p=>!isProduct(p)||productConfig(p).campaignId!==id))throw Error('Review campaign membership before closing.');};
+ validateMembers(c);
  if(cfg.closedAt)return {paused:0};
+ // Record the intent first so a failed batch blocks new activation until closure is retried.
+ if(!cfg.closingAt){
+  await atomicWrite(api,[jsonField(id,COLLECTION_KEY,{...cfg,closingAt:new Date().toISOString()},c.config)]);
+  c=await getCampaign(id,api);cfg=campaignConfig(c);
+  if(!cfg.closingAt||cfg.closedAt)throw Error('Campaign closure changed elsewhere. Refresh.');
+  validateMembers(c);
+ }
  let paused=0;
  for(const p of c.products.nodes){
   try{const fresh=await getProduct(p.id,api);if(productConfig(fresh).campaignId!==id)throw Error('Product changed campaign.');await pauseProduct(p.id,api);paused++;}
-  catch(e){throw Error(paused+' products paused; closure incomplete: '+e.message+'. Refresh and retry.');}
+  catch(e){throw Error(paused+' products reviewed; closure incomplete: '+e.message+'. Activation remains blocked. Refresh and retry.');}
  }
- const fresh=await getCampaign(id,api);
- if(fresh.config?.compareDigest!==c.config?.compareDigest||fresh.products.pageInfo.hasNextPage||fresh.products.nodes.some(p=>!isProduct(p)||productConfig(p).campaignId!==id||productConfig(p).enabled||!['DRAFT','ARCHIVED'].includes(p.status)))throw Error('Campaign changed while closing. Review remaining products.');
- await atomicWrite(api,[jsonField(id,COLLECTION_KEY,{...cfg,closedAt:new Date().toISOString()},fresh.config)]);
+ const fresh=await getCampaign(id,api);validateMembers(fresh);
+ if(fresh.config?.compareDigest!==c.config?.compareDigest||fresh.products.nodes.some(p=>productConfig(p).enabled||!['DRAFT','ARCHIVED'].includes(p.status)))throw Error('Campaign changed while closing. Activation remains blocked; review remaining products.');
+ const next={...cfg,closedAt:new Date().toISOString()};delete next.closingAt;
+ await atomicWrite(api,[jsonField(id,COLLECTION_KEY,next,fresh.config)]);
  return {paused};
 }
 export async function reopenCampaign(id,expectedDigest,api=admin){
  const c=await getCampaign(id,api),cfg=campaignConfig(c);
  if((c.config?.compareDigest??null)!==expectedDigest)throw Error('Campaign changed elsewhere. Refresh before reopening.');
+ if(cfg.closingAt)throw Error('Finish closing the campaign before reopening.');
  if(!cfg.closedAt)return;
  const next={...cfg};delete next.closedAt;
  await atomicWrite(api,[jsonField(id,COLLECTION_KEY,next,c.config)]);
+}
+
+function customerProgressField(order,stage,at){
+ return {ownerId:order.id,namespace:'$app',key:'preorder_progress',type:'json',value:JSON.stringify(progressRecord(stage,at)),compareDigest:order.customerProgress?.compareDigest??null};
+}
+export async function publishCustomerProgress(id,api=admin){
+ const o=await getOrder(id,api),f=financials(o);
+ if(o.test||o.cancelledAt||f.review||f.mixed)throw Error('Review order eligibility before publishing customer progress.');
+ const stage=orderStatus(o);
+ await atomicWrite(api,[customerProgressField(o,stage,new Date().toISOString())]);return true;
 }

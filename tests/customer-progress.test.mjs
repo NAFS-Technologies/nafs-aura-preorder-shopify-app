@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {progressRecord,readCustomerProgress} from '../shared/models/customer-progress.mjs';
+test('public progress contains only a safe status and time',()=>{const at='2026-11-29T00:00:00Z',value=progressRecord('Confirmed',at);assert.deepEqual(value,{version:1,status:'processing',updatedAt:at});assert.deepEqual(readCustomerProgress({value:JSON.stringify({...value,privateNote:'secret'})}),{label:'Being sourced',updatedAt:at});assert.equal(readCustomerProgress({value:'{"version":1,"status":"unknown","updatedAt":"2026-11-29"}'}),null);assert.throws(()=>progressRecord('Cancelled'),/Unsupported/);});

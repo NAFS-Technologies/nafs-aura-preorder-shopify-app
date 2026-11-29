@@ -22,7 +22,7 @@ export async function changeView(action,expected,api=admin){
   const name=String(action.name||'').trim().slice(0,60);if(!name)throw Error('Enter a view name.');
   if(views.some(v=>v.name.toLowerCase()===name.toLowerCase()))throw Error('A view with this name already exists.');
   if(views.length>=20)throw Error('Remove a saved view before creating another (maximum 20).');
-  views=[...views,{name,filters:normalizeView(action.filters)}];
+  views=[...views,{name,filters:normalizeView({...action.filters,query:''})}]; // Do not retain customer search terms in shared views.
  }else if(action.kind==='remove'){
   views=views.filter(v=>v.name!==action.name);
  }else throw Error('Unknown view action.');

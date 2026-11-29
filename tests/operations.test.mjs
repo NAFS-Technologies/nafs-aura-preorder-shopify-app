@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyOperation,receivingLines,groupProcurement,purchaseCsv,saveOperation,operationsState} from '../shared/models/operations.mjs';
 import {normalizeView,orderViewHref,changeView} from '../shared/models/worklists.mjs';
-import {effectiveProductTerms,PRODUCT_TAG,ORDER_TAG,updateProductTerms,closeCampaign} from '../shared/models/store-v2.mjs';
+import {effectiveProductTerms,effectiveProductWindow,PRODUCT_TAG,ORDER_TAG,updateProductTerms,closeCampaign} from '../shared/models/store-v2.mjs';
 const money=amount=>({shopMoney:{amount:String(amount),currencyCode:'BDT'}});
 const record=(patch={})=>({id:'gid://shopify/Order/1',name:'#1001',createdAt:'2026-11-26T00:00:00Z',tags:[ORDER_TAG],test:false,cancelledAt:null,displayFinancialStatus:'PARTIALLY_PAID',paymentTerms:{id:'gid://shopify/PaymentTerms/1'},totalPriceSet:money('100.00'),currentTotalPriceSet:money('100.00'),netPaymentSet:money('50.00'),totalOutstandingSet:money('50.00'),lineItems:{nodes:[{id:'gid://shopify/LineItem/1',title:'Dress',sku:'D-1',quantity:2,currentQuantity:2,product:{tags:[PRODUCT_TAG]},variant:{id:'gid://shopify/ProductVariant/1'},sellingPlan:{sellingPlanId:'gid://shopify/SellingPlan/1',name:'Aura Preorder · 50% advance'},originalUnitPriceSet:money('50.00'),discountedTotalSet:money('100.00')}],pageInfo:{hasNextPage:false}},...patch});
 const at='2026-11-29T00:00:00Z',lineId='gid://shopify/LineItem/1',receive=(quantity,note='')=>({kind:'receive',lineId,quantity,note});
@@ -52,3 +52,5 @@ test('product-specific overrides inherit campaign defaults and reject invalid pe
  assert.deepEqual(effectiveProductTerms({overrides:{rate:25,arrival:'January'}},{rate:40,arrival:'December'}),{rate:25,arrival:'January'});
  assert.throws(()=>effectiveProductTerms({overrides:{rate:100}},{rate:40}),/integer/);
 });
+
+test('product-specific dates narrow the campaign and cannot extend it',()=>{const c={opens:'2026-11-01',closes:'2026-11-30'};assert.deepEqual(effectiveProductWindow({overrides:{opens:'2026-11-05',closes:'2026-11-25'}},c),{opens:'2026-11-05',closes:'2026-11-25'});assert.throws(()=>effectiveProductWindow({overrides:{closes:'2026-12-01'}},c),/within/);});
