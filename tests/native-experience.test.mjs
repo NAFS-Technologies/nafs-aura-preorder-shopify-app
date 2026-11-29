@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {reportWindow,recentWindow,orderQuery,productSort,collectReport,summarizeReport,plainDescription} from '../shared/models/native-report.mjs';
+import {reportWindow,recentWindow,orderQuery,productSort,collectReport,summarizeReport,plainDescription,toggleSelected,campaignScheduleState} from '../shared/models/native-report.mjs';
 import {listOrders,ORDER_TAG} from '../shared/models/store-v2.mjs';
 test('date windows include entire final UTC day and adjacent equal comparison',()=>{
  const w=reportWindow('2026-11-01','2026-11-30');
@@ -36,3 +36,5 @@ test('native creation, settings and analytics routes are wired',()=>{
  for(const path of ['/products/new','/campaigns/new','/settings/order-processing','/settings/notifications','/settings/storefront','/settings/automations'])assert.ok(home.includes('path="'+path+'"'),path);
  assert.doesNotMatch(catalog,/function CreateDialog/);assert.match(catalog,/<s-form/);assert.match(settings,/collectReport/);assert.doesNotMatch(settings,/Load more/);
 });
+
+test('bulk selection cannot exceed the mutation limit and campaign status uses the supplied shop day',()=>{const ids=Array.from({length:100},(_,i)=>String(i));assert.equal(toggleSelected(ids,'100').length,100);assert.equal(toggleSelected(ids,'0').length,99);assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},'2026-11-29'),'Open');assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},'2026-12-01'),'Closed');assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},null),'Checking');});

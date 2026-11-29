@@ -95,8 +95,10 @@ export async function createCampaign(title,api=admin,details={}){
  return c;
 }
 export async function recoverCampaign(id,api=admin){const c=await getCampaign(id,api),p=await readPrivate(api,[COLLECTIONS]);await atomicWrite(api,[privateWrite(p.owner,p.fields[0],{ids:[...new Set([c.id,...(p.fields[0].value?.ids||[])])]})]);return c;}
-export async function updateCampaign(id,input,api=admin){
- const c=await getCampaign(id,api),opens=dateOnly(input.opens),closes=dateOnly(input.closes);if(closes<opens)throw Error('Closing date must not precede opening date.');
+export async function updateCampaign(id,input,api=admin,expectedDigest){
+ const c=await getCampaign(id,api);
+ if(expectedDigest!==undefined&&(c.config?.compareDigest??null)!==expectedDigest)throw Error('This campaign changed elsewhere. Refresh before editing.');
+ const opens=dateOnly(input.opens),closes=dateOnly(input.closes);if(closes<opens)throw Error('Closing date must not precede opening date.');
  if(!String(input.arrival||'').trim())throw Error('Enter the expected arrival.');
  const config={version:2,rate:positiveRate(input.rate),opens,closes,arrival:String(input.arrival).trim().slice(0,150)};
  // Disable unsafe publication when a live product depends on the old campaign policy.
@@ -113,7 +115,7 @@ export async function assignCampaign(productId,campaignId,api=admin){
  if(cfg.campaignId&&cfg.campaignId!==c?.id){const old=await getCampaign(cfg.campaignId,api);if(old.products.nodes.some(x=>x.id===p.id))mutation(await api('mutation CampaignRemove($id:ID!,$products:[ID!]!){collectionRemoveProducts(id:$id,productIds:$products){job{id} userErrors{field message}}}',{id:old.id,products:[p.id]}),'collectionRemoveProducts');}
  await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,{...cfg,campaignId:c?.id||null},p.config)]);return true;
 }
-function shopDay(timeZone,now=new Date()){const p=new Intl.DateTimeFormat('en-CA',{timeZone:timeZone||'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);return ['year','month','day'].map(t=>p.find(x=>x.type===t).value).join('-');}
+export function shopDay(timeZone,now=new Date()){const p=new Intl.DateTimeFormat('en-CA',{timeZone:timeZone||'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);return ['year','month','day'].map(t=>p.find(x=>x.type===t).value).join('-');}
 export async function ensureLandingCollection(api=admin){
  const {collectionByIdentifier:existing}=await api('query PreorderCatalog {collectionByIdentifier(identifier:{handle:"aura-preorders"}){id templateSuffix metafield(namespace:"custom",key:"aura_preorder_catalog_v2"){value}}}');
  if(existing){if(readJson(existing.metafield)?.version!==2||existing.templateSuffix!=='aura-preorder-v2')throw Error('The aura-preorders collection handle is already in use. Rename that collection before activation.');return existing.id;}

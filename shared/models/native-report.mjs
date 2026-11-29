@@ -35,7 +35,7 @@ export async function collectReport(load,{limit=400}={}){
  const rows=new Map(),cursors=new Set();let cursor=null;
  for(let i=0;i<limit;i++){
   const page=await load(cursor);
-  if(!Array.isArray(page?.nodes)||!page?.pageInfo)throw Error('Incomplete Shopify response.');
+  if(page?.warning||!Array.isArray(page?.nodes)||!page?.pageInfo)throw Error('Incomplete Shopify response.');
   for(const row of page.nodes)if(row?.id)rows.set(row.id,row);
   if(!page.pageInfo.hasNextPage)return [...rows.values()];
   cursor=page.pageInfo.endCursor;
@@ -47,8 +47,10 @@ export async function collectReport(load,{limit=400}={}){
 export function summarizeReport(orders,financials,statusOf,window){
  const totals={},states={},daily={},excluded={test:0,cancelled:0,review:0};let count=0,verified=0;
  for(const order of orders){
-  const stamp=String(order.createdAt||'');
-  if(stamp<window.start||stamp>=window.end)continue;
+  const time=Date.parse(order.createdAt||'');
+  if(!Number.isFinite(time))throw Error('An order has an invalid creation date.');
+  if(time<Date.parse(window.start)||time>=Date.parse(window.end))continue;
+  const stamp=new Date(time).toISOString();
   if(order.test){excluded.test++;continue;}
   if(order.cancelledAt){excluded.cancelled++;continue;}
   const f=financials(order);
@@ -66,4 +68,15 @@ export function summarizeReport(orders,financials,statusOf,window){
 export function plainDescription(value=''){
  const escaped=String(value).trim().slice(0,20000).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
  return escaped?'<p>'+escaped.replace(/\r?\n/g,'<br>')+'</p>':'';
+}
+
+// Selection is intentionally limited to the mutation's supported batch size.
+export const BULK_LIMIT=100;
+export function toggleSelected(ids,id){
+ return ids.includes(id)?ids.filter(x=>x!==id):ids.length<BULK_LIMIT?[...ids,id]:ids;
+}
+export function campaignScheduleState(cfg,day){
+ if(!cfg?.opens||!cfg?.closes)return 'Not configured';
+ if(!day)return 'Checking';
+ return day<cfg.opens?'Scheduled':day>cfg.closes?'Closed':'Open';
 }
