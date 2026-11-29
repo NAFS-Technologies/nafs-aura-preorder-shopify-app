@@ -1,11 +1,13 @@
 import {useState,useEffect,useRef} from 'preact/hooks';
 import {useLocation} from 'preact-iso';
 import * as v from '../../../../shared/models/store-v2.mjs';
-import {admin,format,toMinor} from '../../../../shared/models/shopify.mjs';
+import {admin} from '../../../../shared/models/shopify.mjs';
 import {nativeIntent} from '../ui/entities.mjs';
 import {shortId,matchAny,formatCalendarDate} from '../ui/presentation.mjs';
 import {BULK_LIMIT,toggleSelected,campaignScheduleState} from '../../../../shared/models/native-report.mjs';
 import {Button,Field,Area,NumberField,Select,Check,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,IndexControls,IndexPopover,ColumnOptions,SelectionActions,ResponsiveGrid,useTask,useReadList,useResource,usePagedList,toast,refreshReads,submitForm,ResourceMenu} from '../ui/Native.jsx';
+import {ProductMedia} from './ProductMedia.jsx';
+import {ProductVariants} from './ProductVariants.jsx';
 const productId=id=>'gid://shopify/Product/'+id,collectionId=id=>'gid://shopify/Collection/'+id;
 const productColumns=['Inventory','Variants','Vendor','Campaign','Advance'];
 const campaignColumns=['Arrival','Products','Advance'];
@@ -61,7 +63,7 @@ export function CreateResourceV2({kind}){
    <s-stack gap="base">
     <s-section heading={isProduct?'Product details':'Campaign details'}><s-stack gap="base"><s-text-field label="Title" name="title" required value={form.title} error={attempted&&(!form.title.trim()||form.title.trim().length>255)?'Enter 1–255 characters.':undefined} onInput={e=>change('title',e.currentTarget.value)}/><Area label="Description" name="description" value={form.description} onChange={x=>change('description',x)}/></s-stack></s-section>
     {isProduct?<s-section heading="Product organization"><s-stack gap="base"><Field label="Vendor" name="vendor" value={form.vendor} onChange={x=>change('vendor',x)}/><Field label="Product type" name="productType" value={form.productType} onChange={x=>change('productType',x)}/></s-stack></s-section>:null}
-    <s-section heading={isProduct?'Media, pricing and variants':'Products and schedule'}><s-paragraph>{isProduct?'After creating the dedicated draft, use the Shopify product editor to add media, pricing and variants. Assign a campaign before activating.':'Add dedicated preorder products, set opening and closing dates, and configure the advance before publishing products.'}</s-paragraph></s-section>
+    <s-section heading={isProduct?'Media and variants':'Products and schedule'}><s-paragraph>{isProduct?'Create the draft to add media, set variant prices, and assign a campaign before activating.':'Add dedicated preorder products, set opening and closing dates, and configure the advance before publishing products.'}</s-paragraph></s-section>
     <s-stack direction="inline" justifyContent="end" gap="base"><Button href={parent} disabled={task.busy}>Cancel</Button><Button primary type="submit" busy={task.busy} disabled={!form.title.trim()}>Create {label}</Button></s-stack>
    </s-stack>
   </s-form>
@@ -136,6 +138,8 @@ export function ProductV2({id}){
  const campaigns=useReadList(()=>v.allCampaignsV2(),'store-campaigns').data||[];
  const [campaign,setCampaign]=useState(''),[confirm,setConfirm]=useState(null),[detailEditor,setDetailEditor]=useState(false);
  const [terms,setTerms]=useState({rate:'',arrival:'',opens:'',closes:''});
+ const [mediaBusy,setMediaBusy]=useState(false),[variantsBusy,setVariantsBusy]=useState(false);
+ const [mediaRevision,setMediaRevision]=useState(0),[variantsRevision,setVariantsRevision]=useState(0);
  const product=res.data,cfg=product&&v.productConfig(product);
  const editable=product?.status==='DRAFT'&&!cfg?.enabled;
  const storedTerms=cfg?{rate:String(cfg.overrides?.rate??''),arrival:cfg.overrides?.arrival||'',opens:cfg.overrides?.opens||'',closes:cfg.overrides?.closes||''}:null;
@@ -161,19 +165,16 @@ export function ProductV2({id}){
   toast('New draft created');
   loc.route('/products/'+shortId(copy.id));
  });
- const editMedia=()=>task.run(async()=>{
-  const result=await nativeIntent(shopify,'edit','Product',product.id);
-  if(result!==null){refreshReads();res.reload();}
- });
  const changeStatus=async action=>{await action(product.id);setConfirm(null);res.reload();toast('Product updated');};
- const controlsDisabled=res.loading||task.busy||campaignDirty||termsDirty;
+ const busy=res.loading||task.busy||mediaBusy||variantsBusy||detailEditor||!!confirm;
+ const unsaved=campaignDirty||termsDirty;
+ const controlsDisabled=busy||unsaved;
  return <s-page heading={product?.title||'Product'} inlineSize="base">
   <s-link slot="breadcrumb-actions" href="/products">Products</s-link>
   {product?<>
    <Button slot="primary-action" primary disabled={controlsDisabled} onClick={()=>setDetailEditor(true)}>Edit details</Button>
    <Button slot="secondary-actions" disabled={controlsDisabled} onClick={()=>setConfirm(cfg.enabled?'pause':'publish')}>{cfg.enabled?'Set draft':'Set active'}</Button>
    <ResourceMenu id="product-actions" slot="secondary-actions" items={[
-    {label:'Edit media and variants in Shopify',onClick:editMedia,disabled:controlsDisabled},
     {label:'Duplicate draft details',onClick:duplicate,disabled:controlsDisabled},
     {label:'Archive',tone:'critical',onClick:()=>setConfirm('archive'),disabled:controlsDisabled}
    ]}/>
@@ -186,41 +187,37 @@ export function ProductV2({id}){
      <s-paragraph>{product.description||'Add a description to help customers understand the product.'}</s-paragraph>
     </s-stack>
    </s-section>
-   <s-section heading="Variants" padding="none">
-    <s-table>
-     <s-table-header-row><s-table-header listSlot="primary">Variant</s-table-header><s-table-header>SKU</s-table-header><s-table-header format="currency">Price</s-table-header></s-table-header-row>
-     <s-table-body>{product.variants.nodes.map(variant=><s-table-row key={variant.id}>
-      <s-table-cell><s-stack direction="inline" gap="small" alignItems="center">
-       <s-thumbnail size="small" src={variant.image?.url||product.featuredImage?.url} alt={variant.title}/>
-       <s-text>{variant.title==='Default Title'?'Default':variant.title}</s-text>
-      </s-stack></s-table-cell>
-      <s-table-cell>{variant.sku||'—'}</s-table-cell><s-table-cell>{format(toMinor(variant.price,product.currency),product.currency)}</s-table-cell>
-     </s-table-row>)}</s-table-body>
-    </s-table>
-    {product.variants.pageInfo?.hasNextPage?<s-box padding="base"><s-text color="subdued">Showing the first 100 variants.</s-text></s-box>:null}
-   </s-section>
+   {unsaved?<s-banner heading="Unsaved preorder changes">Save or discard the preorder changes before editing media or variants.</s-banner>:null}
+   <ProductMedia key={'media:'+id} product={product}
+    disabled={task.busy||variantsBusy||res.loading||detailEditor||!!confirm||unsaved}
+    refreshKey={mediaRevision} onBusyChange={setMediaBusy}
+    onSaved={()=>{setVariantsRevision(value=>value+1);res.reload();}}/>
+   <ProductVariants key={'variants:'+id} product={product}
+    disabled={task.busy||mediaBusy||res.loading||detailEditor||!!confirm||unsaved}
+    refreshKey={variantsRevision} onBusyChange={setVariantsBusy}
+    onSaved={()=>{setMediaRevision(value=>value+1);res.reload();}}/>
    <s-section heading="Preorder campaign">
     <s-stack gap="base">
-     <Select label="Assigned campaign" value={campaign} disabled={cfg.enabled||task.busy||res.loading} onChange={setCampaign} options={[{value:'',label:'Select campaign'},...campaigns.map(c=>({value:c.id,label:c.title}))]}/>
+     <Select label="Assigned campaign" value={campaign} disabled={cfg.enabled||busy} onChange={setCampaign} options={[{value:'',label:'Select campaign'},...campaigns.map(c=>({value:c.id,label:c.title}))]}/>
      <s-stack direction="inline" gap="small">
-      <Button busy={task.busy} disabled={cfg.enabled||res.loading||!campaignDirty||termsDirty} onClick={saveCampaign}>Save campaign</Button>
-      {campaignDirty?<Button variant="tertiary" disabled={task.busy} onClick={()=>setCampaign(cfg.campaignId||'')}>Discard assignment</Button>:null}
+      <Button busy={task.busy} disabled={cfg.enabled||busy||!campaignDirty||termsDirty} onClick={saveCampaign}>Save campaign</Button>
+      {campaignDirty?<Button variant="tertiary" disabled={busy} onClick={()=>setCampaign(cfg.campaignId||'')}>Discard assignment</Button>:null}
      </s-stack>
      {cfg.enabled?<s-text color="subdued">Set this product to draft before changing its campaign or purchase terms.</s-text>:null}
     </s-stack>
    </s-section>
    <s-section heading="Product-specific terms" subheading="Empty fields inherit the campaign terms. Changes apply on the next activation.">
     <s-stack gap="base">
-     <s-number-field label="Advance override" suffix="%" min={1} max={99} value={terms.rate} disabled={!editable} onInput={e=>setTerms(x=>({...x,rate:e.currentTarget.value}))}/>
-     <Field label="Expected arrival override" value={terms.arrival} disabled={!editable} onChange={x=>setTerms(t=>({...t,arrival:x}))}/>
+     <s-number-field label="Advance override" suffix="%" min={1} max={99} value={terms.rate} disabled={!editable||busy} onInput={e=>setTerms(x=>({...x,rate:e.currentTarget.value}))}/>
+     <Field label="Expected arrival override" value={terms.arrival} disabled={!editable||busy} onChange={x=>setTerms(t=>({...t,arrival:x}))}/>
      <ResponsiveGrid columns="1fr 1fr">
-      <s-date-field label="Opening date override" value={terms.opens} disabled={!editable} onChange={e=>setTerms(t=>({...t,opens:e.currentTarget.value}))}/>
-      <s-date-field label="Closing date override" value={terms.closes} disabled={!editable} onChange={e=>setTerms(t=>({...t,closes:e.currentTarget.value}))}/>
+      <s-date-field label="Opening date override" value={terms.opens} disabled={!editable||busy} onChange={e=>setTerms(t=>({...t,opens:e.currentTarget.value}))}/>
+      <s-date-field label="Closing date override" value={terms.closes} disabled={!editable||busy} onChange={e=>setTerms(t=>({...t,closes:e.currentTarget.value}))}/>
      </ResponsiveGrid>
      <s-text color="subdued">Use dates within the campaign. Schedule a Shopify Flow action or pause the product at the deadline.</s-text>
      <s-stack direction="inline" gap="small">
-      <Button disabled={res.loading||!editable||!termsDirty||campaignDirty} busy={task.busy} onClick={saveTerms}>Save terms</Button>
-      {termsDirty?<Button variant="tertiary" disabled={task.busy} onClick={()=>setTerms(storedTerms)}>Discard terms</Button>:null}
+      <Button disabled={busy||!editable||!termsDirty||campaignDirty} busy={task.busy} onClick={saveTerms}>Save terms</Button>
+      {termsDirty?<Button variant="tertiary" disabled={busy} onClick={()=>setTerms(storedTerms)}>Discard terms</Button>:null}
      </s-stack>
     </s-stack>
    </s-section>
