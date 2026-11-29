@@ -3,9 +3,9 @@ import {useLocation} from 'preact-iso';
 import * as v from '../../../../shared/models/store-v2.mjs';
 import {admin,format,toMinor} from '../../../../shared/models/shopify.mjs';
 import {nativeIntent} from '../ui/entities.mjs';
-import {shortId,matchAny} from '../ui/presentation.mjs';
+import {shortId,matchAny,formatCalendarDate} from '../ui/presentation.mjs';
 import {BULK_LIMIT,toggleSelected,campaignScheduleState} from '../../../../shared/models/native-report.mjs';
-import {Button,Field,Area,NumberField,Select,Check,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,FilterChips,ResponsiveGrid,useTask,useReadList,useResource,usePagedList,toast,refreshReads,submitForm,ResourceMenu} from '../ui/Native.jsx';
+import {Button,Field,Area,NumberField,Select,Check,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,IndexControls,IndexPopover,SelectionActions,ResponsiveGrid,useTask,useReadList,useResource,usePagedList,toast,refreshReads,submitForm,ResourceMenu} from '../ui/Native.jsx';
 const productId=id=>'gid://shopify/Product/'+id,collectionId=id=>'gid://shopify/Collection/'+id;
 const productStatus=p=>p.status==='ACTIVE'&&v.productConfig(p)?.enabled?'Active':p.status==='ARCHIVED'?'Archived':'Draft';
 const Status=({value})=><s-badge tone={value==='Active'?'success':value==='Draft'?'attention':'neutral'}>{value}</s-badge>;
@@ -47,7 +47,54 @@ export function ProductsV2(){
  const chosen=selected.filter(id=>list.rows.some(p=>p.id===id)),selectable=list.rows.slice(0,BULK_LIMIT),all=selectable.length>0&&selectable.every(p=>chosen.includes(p.id));
  const toggle=id=>setSelected(old=>toggleSelected(old,id));
  const finish=async action=>{const results=await v.bulk(chosen,action);const errors=results.filter(x=>!x.ok);setSelected([]);setBulkAction(null);list.reload();toast(results.length-errors.length+' products updated');if(errors.length)task.setError(errors.map(x=>shortId(x.id)+': '+x.error).join('; '));};
- return <s-page heading="Products" inlineSize="large"><Button slot="primary-action" primary href="/products/new">Add product</Button><Button slot="secondary-actions" busy={list.loading} onClick={list.reload}>Refresh</Button><ErrorBanner error={list.error||task.error}/><LocalTable label="Products" busy={list.loading} error={!!list.error} nextPage={{hasNext:list.page?.hasNextPage,load:list.more}} resetKey={search+'|'+status+'|'+sort} columns={[{label:'Selection',listSlot:'kicker',content:<Check compact label="Select up to 100 loaded products" checked={all} indeterminate={!all&&!!chosen.length} onChange={()=>setSelected(all?[]:selectable.map(x=>x.id))}/>},{label:'Product',listSlot:'primary'},{label:'Status',listSlot:'inline'},{label:'Inventory',format:'numeric'},{label:'Variants',format:'numeric'},'Vendor','Campaign','Advance']} rows={list.rows.map(p=>{const cfg=v.productConfig(p);return {key:p.id,linkId:'p-'+shortId(p.id),cells:[<Check compact label={'Select '+p.title} checked={chosen.includes(p.id)} disabled={!chosen.includes(p.id)&&chosen.length>=BULK_LIMIT} onChange={()=>toggle(p.id)}/>,<Item p={p} id={'p-'+shortId(p.id)} href={'/products/'+shortId(p.id)}/>,<Status value={productStatus(p)}/>,p.totalInventory??'—',p.variantsCount?.count??'—',p.vendor||'—',campaigns.find(c=>c.id===cfg.campaignId)?.title||'—',cfg.rate+'%']};})} filters={<s-stack gap="small"><ViewGroup label="Product views" value={status} options={['All','Active','Draft','Archived']} onChange={s=>{setStatus(s);setSelected([]);}}/><ResponsiveGrid columns="minmax(0, 1fr) minmax(160px, auto)"><Search label="Search products" placeholder="Search products" value={query} onChange={setQuery}/><Select compact label="Sort products" value={sort} onChange={x=>{setSort(x);setSelected([]);}} options={[{value:'updated',label:'Recently updated'},{value:'title',label:'Title A–Z'},{value:'inventory',label:'Inventory high to low'},{value:'vendor',label:'Vendor A–Z'}]}/></ResponsiveGrid><FilterChips items={[...(query?[{key:'query',label:query,remove:()=>setQuery('')}]:[]),...(status!=='All'?[{key:'status',label:status,remove:()=>{setStatus('All');setSelected([]);}}]:[])]} clear={()=>{setQuery('');setStatus('All');setSelected([]);}}/>{chosen.length?<s-stack direction="inline" alignItems="center" gap="small"><s-text type="strong">{chosen.length} selected</s-text><Button onClick={()=>setBulkAction('publish')}>Set active</Button><Button onClick={()=>setBulkAction('pause')}>Set draft</Button><Button onClick={()=>setBulkAction('archive')}>Archive</Button><Button variant="tertiary" onClick={()=>setSelected([])}>Clear</Button></s-stack>:null}</s-stack>} empty="No products" emptyDescription="Add a dedicated preorder product. Ready-stock products are not shown here." emptyAction={<Button href="/products/new">Add product</Button>}/>{bulkAction?<ConfirmDialog title={bulkAction==='publish'?'Set products active':bulkAction==='pause'?'Set products to draft':'Archive products'} description={chosen.length+' selected products. Only preorder products will be changed.'} onClose={()=>setBulkAction(null)} onConfirm={()=>finish({publish:v.publishProduct,pause:v.pauseProduct,archive:v.archiveProduct}[bulkAction])}/>:null}</s-page>;
+ const filtered=!!search||status!=='All';
+ const clearFilters=()=>{setQuery('');setSearch('');setStatus('All');setSelected([]);};
+ const setView=value=>{setStatus(value);setSelected([]);};
+ return <s-page heading="Products" inlineSize="large">
+  <Button slot="primary-action" primary href="/products/new">Add product</Button>
+  <Button slot="secondary-actions" busy={list.loading} onClick={list.reload}>Refresh</Button>
+  <ErrorBanner error={list.error||task.error}/>
+  <LocalTable label="Preorder products" busy={list.loading} error={!!list.error}
+   nextPage={{hasNext:list.page?.hasNextPage,load:list.more}} resetKey={search+'|'+status+'|'+sort}
+   columns={[
+    {label:'Selection',listSlot:'kicker',content:<Check compact label="Select up to 100 loaded products" checked={all} indeterminate={!all&&!!chosen.length} onChange={()=>setSelected(all?[]:selectable.map(x=>x.id))}/>},
+    {label:'Product',listSlot:'primary'},{label:'Status',listSlot:'inline'},
+    {label:'Inventory',format:'numeric'},{label:'Variants',format:'numeric'},'Vendor',
+    {label:'Campaign',listSlot:'secondary'},{label:'Advance',format:'numeric'}
+   ]}
+   rows={list.rows.map(p=>{
+    const cfg=v.productConfig(p);
+    const id=shortId(p.id);
+    return {key:p.id,linkId:'p-'+id,cells:[
+     <Check compact label={'Select '+p.title} checked={chosen.includes(p.id)} disabled={!chosen.includes(p.id)&&chosen.length>=BULK_LIMIT} onChange={()=>toggle(p.id)}/>,
+     <Item p={p} id={'p-'+id} href={'/products/'+id}/>,<Status value={productStatus(p)}/>,
+     p.totalInventory??'—',p.variantsCount?.count??'—',p.vendor||'—',
+     campaigns.find(c=>c.id===cfg.campaignId)?.title||'—',cfg.rate+'%'
+    ]};
+   })}
+   filters={<IndexControls
+    views={<ViewGroup label="Product views" value={status} options={['All','Active','Draft','Archived']} onChange={setView}/>}
+    search={<Search label="Search products" value={query} onChange={setQuery}/>}
+    tools={<IndexPopover id="product-sort" label="Sort" icon="sort">
+     <Select label="Sort products by" value={sort} onChange={value=>{setSort(value);setSelected([]);}}
+      options={[{value:'updated',label:'Recently updated'},{value:'title',label:'Title A–Z'},{value:'inventory',label:'Inventory high to low'},{value:'vendor',label:'Vendor A–Z'}]}/>
+    </IndexPopover>}>
+    <SelectionActions count={chosen.length} onClear={()=>setSelected([])}>
+     <Button onClick={()=>setBulkAction('publish')}>Set active</Button>
+     <Button onClick={()=>setBulkAction('pause')}>Set draft</Button>
+     <Button onClick={()=>setBulkAction('archive')}>Archive</Button>
+    </SelectionActions>
+   </IndexControls>}
+   empty={filtered?'No matching products':'No preorder products yet'}
+   emptyDescription={filtered?'Try a different search or product status.':'Add a dedicated product to sell on preorder.'}
+   emptyAction={filtered?<Button onClick={clearFilters}>Clear search and filters</Button>:<Button primary href="/products/new">Add product</Button>}
+  />
+  {bulkAction?<ConfirmDialog
+   title={bulkAction==='publish'?'Set products active':bulkAction==='pause'?'Set products to draft':'Archive products'}
+   description={chosen.length+' selected products. Only preorder products will be changed.'}
+   onClose={()=>setBulkAction(null)} onConfirm={()=>finish({publish:v.publishProduct,pause:v.pauseProduct,archive:v.archiveProduct}[bulkAction])}
+  />:null}
+ </s-page>;
 }
 export function ProductV2({id}){
  const loc=useLocation();
@@ -64,7 +111,35 @@ export function CampaignsV2(){
  const [q,setQ]=useState(''),[state,setState]=useState('All'),list=usePagedList(after=>v.listCampaigns(after),'campaign-collections'),timezone=useReadList(loadShopTimezone,'shop-timezone');
  const day=timezone.data?v.shopDay(timezone.data):null,campaignState=cfg=>!day&&timezone.error?'Unavailable':campaignScheduleState(cfg,day);
  const rows=list.rows.filter(c=>matchAny([c.title],q)&&(state==='All'||campaignState(v.campaignConfig(c))===state));
- return <s-page heading="Campaigns" inlineSize="large"><Button slot="primary-action" primary href="/campaigns/new">Create campaign</Button><Button slot="secondary-actions" busy={list.loading} onClick={list.reload}>Refresh</Button><ErrorBanner error={list.error||timezone.error}/><LocalTable label="Campaigns" busy={list.loading} error={!!list.error} nextPage={{hasNext:list.page?.hasNextPage,load:list.more}} resetKey={q+'|'+state} columns={['Campaign','Status',{label:'Products',format:'numeric'},'Advance','Opens','Closes','Arrival']} rows={rows.map(c=>{const cfg=v.campaignConfig(c);return {key:c.id,linkId:'c-'+shortId(c.id),cells:[<Item p={c} id={'c-'+shortId(c.id)} href={'/campaigns/'+shortId(c.id)}/>,<s-badge tone={campaignState(cfg)==='Open'?'success':'neutral'}>{campaignState(cfg)}</s-badge>,c.productsCount?.count||0,cfg.rate+'%',cfg.opens||'—',cfg.closes||'—',cfg.arrival||'—']};})} filters={<s-stack gap="small"><ViewGroup label="Campaign views" value={state} options={['All','Open','Scheduled','Closing','Closed','Not configured']} onChange={setState}/><Search label="Search campaigns" value={q} onChange={setQ}/></s-stack>} empty="No campaigns" emptyDescription="Create a campaign to group your preorder products." emptyAction={<Button href="/campaigns/new">Create campaign</Button>}/></s-page>;
+ const filtered=!!q.trim()||state!=='All';
+ const nextPage={hasNext:list.page?.hasNextPage,load:list.more};
+ return <s-page heading="Campaigns" inlineSize="large">
+  <Button slot="primary-action" primary href="/campaigns/new">Create campaign</Button>
+  <Button slot="secondary-actions" busy={list.loading} onClick={list.reload}>Refresh</Button>
+  <ErrorBanner error={list.error||timezone.error}/>
+  <LocalTable label="Campaigns" busy={list.loading} error={!!list.error} nextPage={nextPage} resetKey={q+'|'+state}
+   columns={[
+    {label:'Campaign',listSlot:'primary'},{label:'Status',listSlot:'inline'},'Opens','Closes','Arrival',
+    {label:'Products',format:'numeric'},{label:'Advance',format:'numeric'}
+   ]}
+   rows={rows.map(c=>{
+    const cfg=v.campaignConfig(c);
+    const id=shortId(c.id),status=campaignState(cfg);
+    const tone=status==='Open'?'success':['Closing','Not configured'].includes(status)?'attention':status==='Scheduled'?'info':'neutral';
+    return {key:c.id,linkId:'c-'+id,cells:[
+     <Item p={c} id={'c-'+id} href={'/campaigns/'+id}/>,<s-badge tone={tone}>{status}</s-badge>,
+     formatCalendarDate(cfg.opens),formatCalendarDate(cfg.closes),cfg.arrival||'—',c.productsCount?.count??'—',cfg.rate+'%'
+    ]};
+   })}
+   filters={<IndexControls
+    views={<ViewGroup label="Campaign views" value={state} options={['All','Open','Scheduled','Closing','Closed','Not configured']} onChange={setState}/>}
+    search={<Search label="Search campaigns" value={q} onChange={setQ}/>}
+   />}
+   empty={filtered?'No matching campaigns':'No campaigns yet'}
+   emptyDescription={nextPage.hasNext?'More campaigns may match on later pages.':filtered?'Try a different search or campaign status.':'Create a campaign to set the dates and payment terms for a group of preorder products.'}
+   emptyAction={nextPage.hasNext?<Button busy={list.loading} onClick={list.more}>Search more campaigns</Button>:filtered?<Button onClick={()=>{setQ('');setState('All');}}>Clear search and filters</Button>:<Button primary href="/campaigns/new">Create campaign</Button>}
+  />
+ </s-page>;
 }
 export function CampaignV2({id}){
  const loc=useLocation();

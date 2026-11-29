@@ -4,7 +4,7 @@ import * as v from '../../../../shared/models/store-v2.mjs';
 import {recentWindow,reportWindow,collectReport,summarizeReport} from '../../../../shared/models/native-report.mjs';
 import {operationalReport,purchaseCsv,operationsState,receivingLines,eligibleForReceiving,saveOperation,ISSUE_TYPES,hasOpenIssues} from '../../../../shared/models/operations.mjs';
 import {orderViewHref} from '../../../../shared/models/worklists.mjs';
-import {Button,Field,Area,Select,NumberField,Row,ErrorBanner,Loading,LocalTable,ResponsiveGrid,NavRows,useTask,useReadList,toast} from '../ui/Native.jsx';
+import {Button,Field,Area,Select,NumberField,Row,ErrorBanner,Loading,LocalTable,ResponsiveGrid,NavRows,Metric,useTask,useReadList,toast} from '../ui/Native.jsx';
 import {formatDate,shortId,matchAny} from '../ui/presentation.mjs';
 import {ConfirmDialog} from './StoreCatalog.jsx';
 export function OverviewV2(){
@@ -16,21 +16,59 @@ export function OverviewV2(){
  const ready=useReadList(()=>v.checkoutReadiness(),'store-checkout-readiness');
  const campaigns=useReadList(()=>v.allCampaignsV2(),'store-campaigns');
  const products=useReadList(()=>v.listProducts(),'overview-products');
- const s=report.data?.summary,check=ready.data;
+ const summary=report.data?.summary,checkout=ready.data;
+ const setupLoaded=!!(checkout&&campaigns.data&&products.data);
  const setup=[
-  {title:'Configure checkout',description:check?.configured?'Payment provider and permissions selected':'Select an eligible provider and publication',href:'/settings/payments',done:!!check?.configured},
-  {title:'Verify checkout',description:check?.settings.approved?'Merchant verification recorded':'Complete a real test and record verification',href:'/settings/payments',done:check?.settings.approved===true},
-  {title:'Create campaign',description:'Configure schedule and advance',href:'/campaigns',done:!!campaigns.data?.length},
-  {title:'Create preorder product',description:'Create a dedicated product and complete its media and pricing',href:'/products',done:!!products.data?.nodes?.length},
-  {title:'Test theme and Flow',description:'Requires merchant verification in Shopify',href:'/settings/automations',done:false}
+  {title:'Configure checkout',description:'Select a supported payment provider and the Online Store.',href:'/settings/payments',icon:'credit-card',done:!!checkout?.configured},
+  {title:'Verify checkout',description:'Test an advance payment and record the result.',href:'/settings/payments',icon:'check-circle',done:!!checkout?.settings.approved},
+  {title:'Create a campaign',description:'Set the schedule and advance for a group of products.',href:'/campaigns/new',icon:'calendar',done:!!campaigns.data?.length},
+  {title:'Add a preorder product',description:'Create a dedicated product and assign it to a campaign.',href:'/products/new',icon:'product',done:!!products.data?.nodes?.length}
  ];
- return <s-page heading="Overview" inlineSize="large"><Button slot="primary-action" primary href="/">Manage preorders</Button><Button slot="secondary-actions" busy={report.loading||ready.loading} onClick={()=>{report.reload();ready.reload();campaigns.reload();products.reload();}}>Refresh</Button>
-  <ErrorBanner error={report.error||ready.error||campaigns.error||products.error}/>
-  <s-section heading="Setup guide"><s-stack gap="base"><s-text>{setup.filter(x=>x.done).length} of {setup.length} checks complete. Theme and Flow setup must be verified in Shopify.</s-text>{setup.map(x=><s-box key={x.title}><s-divider/><s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between"><s-stack gap="small"><s-link href={x.href}>{x.title}</s-link><s-text color="subdued">{x.description}</s-text></s-stack><s-badge tone={x.done?'success':'attention'}>{x.done?'Complete':'Review'}</s-badge></s-stack></s-box>)}</s-stack></s-section>
-  {report.loading&&!s?<Loading label="Loading overview"/>:s&&!report.error?<><s-section heading="Last 30 days (UTC)"><ResponsiveGrid columns="repeat(2, minmax(0, 1fr))"><s-box><s-text color="subdued">Eligible preorders</s-text><s-heading>{s.count}</s-heading></s-box><s-box><s-text color="subdued">Advance indicated by Shopify</s-text><s-heading>{s.verified}</s-heading></s-box></ResponsiveGrid><s-divider/>{Object.entries(s.totals).map(([currency,t])=><s-box key={currency}><s-heading>{format(t.sales,currency)}</s-heading><Row label={'Net received ('+currency+')'}>{format(t.received,currency)}</Row><Row label="Outstanding">{format(t.outstanding,currency)}</Row></s-box>)}<s-link href="/analytics">View full analytics</s-link></s-section>
-  <s-section heading="Needs attention" padding="none"><NavRows items={[{title:'Awaiting advance',description:(s.states.Pending||0)+' eligible orders in report period',href:orderViewHref({status:'Pending'})},{title:'Payment or classification review',description:report.data.review+' orders in report period',href:orderViewHref({status:'Needs review'})},{title:'Ready for procurement',description:(s.states['Request confirmed']||0)+' orders in report period',href:'/procurement'},{title:'Open exceptions',description:report.data.issues+' orders in report period',href:orderViewHref({status:'Open issues'})},{title:'Ready for handoff',description:(s.states.Arrived||0)+' orders in report period',href:orderViewHref({status:'Arrived'})}]}/></s-section></>:null}
+ const remaining=setup.filter(item=>!item.done);
+ const work=summary?[
+  {title:'Awaiting advance',count:summary.states.Pending||0,href:orderViewHref({status:'Pending'}),icon:'credit-card'},
+  {title:'Payment or classification review',count:report.data.review,href:orderViewHref({status:'Needs review'}),icon:'alert-circle'},
+  {title:'Ready for procurement',count:summary.states['Request confirmed']||0,href:'/procurement',icon:'product'},
+  {title:'Open exceptions',count:report.data.issues,href:orderViewHref({status:'Open issues'}),icon:'flag'},
+  {title:'Ready for handoff',count:summary.states.Arrived||0,href:orderViewHref({status:'Arrived'}),icon:'delivery'}
+ ]:[];
+ const refresh=()=>{report.reload();ready.reload();campaigns.reload();products.reload();};
+ return <s-page heading="Overview" inlineSize="large">
+  <Button slot="primary-action" primary href="/">Manage preorders</Button>
+  <Button slot="secondary-actions" busy={report.loading||ready.loading||campaigns.loading||products.loading} onClick={refresh}>Refresh</Button>
+  <s-stack gap="large">
+   <ErrorBanner error={report.error||ready.error||campaigns.error||products.error}/>
+   {report.loading&&!summary?<Loading label="Loading overview"/>:null}
+   {summary&&!report.error?<>
+    <s-stack gap="base">
+     <s-stack direction="inline" justifyContent="space-between" alignItems="center" gap="small">
+      <s-heading>Last 30 days</s-heading><s-link href="/analytics">View analytics</s-link>
+     </s-stack>
+     <ResponsiveGrid columns="1fr 1fr" breakpoint={420}>
+      <Metric label="Eligible preorders" value={summary.count}/>
+      <Metric label="Preorders with verified advances" value={summary.verified}/>
+     </ResponsiveGrid>
+     {Object.entries(summary.totals).map(([currency,total])=><s-section key={currency} heading={'Order balances · '+currency}>
+      <ResponsiveGrid columns="1fr 1fr 1fr">
+       {[['Order value',total.sales],['Net received',total.received],['Outstanding',total.outstanding]].map(([label,value])=><s-stack key={label} gap="small">
+        <s-text color="subdued">{label}</s-text><s-text type="strong">{format(value,currency)}</s-text>
+       </s-stack>)}
+      </ResponsiveGrid>
+     </s-section>)}
+    </s-stack>
+    <s-section heading="Needs attention" subheading="Counts cover the last 30 days. Worklists show all matching orders." padding="none">
+     <NavRows items={work.map(({count,...item})=>({...item,detail:<s-badge tone={count?'attention':'neutral'}>{count}</s-badge>}))}/>
+    </s-section>
+   </>:null}
+   {setupLoaded&&remaining.length>0?<s-section heading="Set up preorders" subheading={(setup.length-remaining.length)+' of '+setup.length+' steps complete'} padding="none">
+    <NavRows items={remaining}/>
+    <s-divider/>
+    <s-box padding="base"><s-link href="/settings/automations">Review theme and Flow verification</s-link></s-box>
+   </s-section>:null}
+  </s-stack>
  </s-page>;
 }
+
 export function ProcurementV2(){
  const [draft,setDraft]=useState(()=>recentWindow()),[range,setRange]=useState(()=>recentWindow()),[query,setQuery]=useState(''),[error,setError]=useState(''),[showCsv,setShowCsv]=useState(false);
  const res=useReadList(()=>operationalReport(range.from,range.to),'procurement:'+range.from+':'+range.to);

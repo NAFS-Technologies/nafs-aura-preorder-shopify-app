@@ -3,28 +3,94 @@ import * as v from '../../../../shared/models/store-v2.mjs';
 import {admin,format} from '../../../../shared/models/shopify.mjs';
 import {DEFAULT_FIELDS,CHECKOUT_FIELDS,PAYMENT_PROVIDERS,PAYMENT_DAYS,generalValues,checkoutValues,sameValues,validateGeneral,paymentLabel,setupLabel} from '../../../../shared/models/settings-view.mjs';
 import {recentWindow,reportWindow,collectReport,summarizeReport} from '../../../../shared/models/native-report.mjs';
-import {Button,Select,Check,Row,ErrorBanner,Loading,LocalTable,useTask,useReadList,usePagedList,toast,ResponsiveGrid,NavRows,Field} from '../ui/Native.jsx';
+import {Button,Select,Check,ErrorBanner,Loading,LocalTable,Metric,useTask,useReadList,toast,ResponsiveGrid,NavRows,Field} from '../ui/Native.jsx';
+import {formatCalendarDate} from '../ui/presentation.mjs';
 export function AnalyticsV2(){
- const [draft,setDraft]=useState(()=>recentWindow()),[range,setRange]=useState(()=>recentWindow()),[compare,setCompare]=useState(false),[validation,setValidation]=useState('');
- const window=reportWindow(range.from,range.to),key='complete-report:'+range.from+':'+range.to+':'+compare;
+ const [draft,setDraft]=useState(()=>({...recentWindow(),compare:false}));
+ const [range,setRange]=useState(draft),[validation,setValidation]=useState('');
+ const window=reportWindow(range.from,range.to);
+ const key='complete-report:'+range.from+':'+range.to+':'+range.compare;
  const report=useReadList(async()=>{
-  const load=async w=>summarizeReport(await collectReport(after=>v.listOrders(after,admin,{from:w.from,to:w.to})),v.financials,v.orderStatus,w);
+  const load=async period=>summarizeReport(await collectReport(after=>v.listOrders(after,admin,{from:period.from,to:period.to})),v.financials,v.orderStatus,period);
   const current=await load(window);
-  const previous=compare?await load(reportWindow(window.previous.from,window.previous.to)):null;
+  const previous=range.compare?await load(reportWindow(window.previous.from,window.previous.to)):null;
   return {current,previous};
  },key);
- const apply=()=>{try{reportWindow(draft.from,draft.to);setRange({...draft});setValidation('');}catch(e){setValidation(e.message);}};
+ const update=(field,value)=>setDraft(old=>({...old,[field]:value}));
+ const dirty=draft.from!==range.from||draft.to!==range.to||draft.compare!==range.compare;
+ const apply=()=>{
+  try{reportWindow(draft.from,draft.to);setRange(draft);setValidation('');}catch(error){setValidation(error.message);}
+ };
  const current=report.data?.current,previous=report.data?.previous;
- const totals=current?Object.entries(current.totals):[];
+ const currencies=current?[...new Set([...Object.keys(current.totals),...Object.keys(previous?.totals||{})])].sort():[];
+ const statusCounts=current?v.STATES.map(status=>({status,count:current.states[status]||0,prior:previous?.states[status]||0})):[];
  return <s-page heading="Analytics" inlineSize="large">
   <Button slot="secondary-actions" busy={report.loading} onClick={report.reload}>Refresh</Button>
-  <ErrorBanner error={validation||report.error}/>
-  <s-section><s-stack gap="base"><ResponsiveGrid columns="repeat(2, minmax(0, 1fr))"><s-date-field label="From date (UTC)" value={draft.from} onChange={e=>setDraft(x=>({...x,from:e.currentTarget.value}))}/><s-date-field label="To date (UTC)" value={draft.to} onChange={e=>setDraft(x=>({...x,to:e.currentTarget.value}))}/></ResponsiveGrid><s-stack direction="inline" alignItems="center" gap="base"><Button primary onClick={apply}>Apply</Button><Check label="Compare previous period" checked={compare} onChange={setCompare}/></s-stack><s-text color="subdued">Reporting period: {range.from} – {range.to} (UTC). All matching pages are read from Shopify. Test, cancelled and review-required orders are excluded.</s-text></s-stack></s-section>
-  {report.loading&&!current?<Loading label="Loading complete report"/>:null}
-  {current&&!report.error?<><s-section heading="Overview"><s-stack gap="base"><ResponsiveGrid columns="repeat(2, minmax(0, 1fr))"><s-box><s-text color="subdued">Preorders</s-text><s-heading>{current.count}</s-heading>{previous?<s-text color="subdued">Previous: {previous.count}</s-text>:null}</s-box><s-box><s-text color="subdued">Advance indicated by Shopify</s-text><s-heading>{current.verified}</s-heading>{previous?<s-text color="subdued">Previous: {previous.verified}</s-text>:null}</s-box></ResponsiveGrid><s-divider/>{totals.map(([currency,t])=><s-box key={currency}><s-stack gap="small"><s-text color="subdued">Order value ({currency})</s-text><s-heading>{format(t.sales,currency)}</s-heading><Row label="Net payment received">{format(t.received,currency)}</Row><Row label="Outstanding">{format(t.outstanding,currency)}</Row>{previous?<Row label="Previous order value">{format(previous.totals[currency]?.sales||0,currency)}</Row>:null}</s-stack></s-box>)}<s-text color="subdued">Excluded: {current.excluded.test} test, {current.excluded.cancelled} cancelled, {current.excluded.review} review required. Values are current balances of tagged orders created in the selected period, not cash-flow transactions. Verify individual orders before operational decisions.</s-text></s-stack></s-section>
-  <s-heading>Order progression</s-heading><LocalTable label="Orders by status" columns={['Status',{label:'Orders',format:'numeric'},...(previous?[{label:'Previous',format:'numeric'}]:[])]} rows={v.STATES.map(status=>({key:status,cells:[status,current.states[status]||0,...(previous?[previous.states[status]||0]:[])]}))} empty="No orders"/>
-  <LocalTable label="Daily preorder trend" columns={['Date','Currency',{label:'Orders',format:'numeric'},{label:'Order value',format:'currency'},{label:'Net received',format:'currency'}]} rows={current.daily.map(d=>({key:d.date+d.currency,cells:[d.date,d.currency,d.orders,format(d.sales,d.currency),format(d.received,d.currency)]}))} empty="No preorders in this period" resetKey={key}/>
-  </>:null}
+  <s-stack gap="large">
+   <s-section heading="Reporting period">
+    <s-stack gap="base">
+     <ResponsiveGrid columns="1fr 1fr" breakpoint={400}>
+      <s-date-field label="Start date (UTC)" value={draft.from} required onChange={e=>update('from',e.currentTarget.value)}/>
+      <s-date-field label="End date (UTC)" value={draft.to} required onChange={e=>update('to',e.currentTarget.value)}/>
+     </ResponsiveGrid>
+     <s-stack direction="inline" alignItems="center" justifyContent="space-between" gap="base">
+      <Check label="Compare with the previous period" checked={draft.compare} onChange={value=>update('compare',value)}/>
+      <Button disabled={!dirty} onClick={apply}>Apply</Button>
+     </s-stack>
+     <ErrorBanner error={validation}/>
+    </s-stack>
+   </s-section>
+   <ErrorBanner error={report.error}/>
+   {report.loading&&!current?<Loading label="Loading preorder reports"/>:null}
+   {current&&!report.error?<><s-stack gap="base">
+    <s-stack gap="small-200">
+     <s-heading>{formatCalendarDate(range.from)} – {formatCalendarDate(range.to)}</s-heading>
+     <s-text color="subdued">{previous?'Compared with '+formatCalendarDate(window.previous.from)+' – '+formatCalendarDate(window.previous.to)+' · UTC':'Order creation dates · UTC'}</s-text>
+    </s-stack>
+    <ResponsiveGrid columns="1fr 1fr" breakpoint={420}>
+     <Metric label="Eligible preorders" value={current.count} detail={previous?'Previous period: '+previous.count:undefined}/>
+     <Metric label="Preorders with verified advances" value={current.verified} detail={previous?'Previous period: '+previous.verified:undefined}/>
+    </ResponsiveGrid>
+   </s-stack>
+   {currencies.map(currency=>{
+    const total=current.totals[currency],prior=previous?.totals[currency];
+    return <s-section key={currency} heading={'Order balances · '+currency}>
+     <ResponsiveGrid columns="1fr 1fr 1fr">
+      {[['Order value','sales'],['Net received','received'],['Outstanding','outstanding']].map(([label,field])=><s-stack key={field} gap="small">
+       <s-text color="subdued">{label}</s-text>
+       <s-heading fontSize="large-200" accessibilityRole="presentation">{format(total?.[field]||0,currency)}</s-heading>
+       {previous?<s-text color="subdued">Previous period: {format(prior?.[field]||0,currency)}</s-text>:null}
+      </s-stack>)}
+     </ResponsiveGrid>
+    </s-section>;
+   })}
+   {current.count||previous?.count?<s-section heading="Preorders by status">
+    <s-stack gap="base">
+     {statusCounts.map(({status,count,prior})=><s-stack key={status} gap="small">
+      <s-stack direction="inline" justifyContent="space-between" gap="small">
+       <s-text>{status}</s-text>
+       <s-stack direction="inline" gap="base">
+        <s-text type="strong">{count}</s-text>
+        {previous?<s-text color="subdued">Previous: {prior}</s-text>:null}
+       </s-stack>
+      </s-stack>
+      <s-box background="subdued" borderRadius="base" overflow="hidden" accessibilityVisibility="hidden">
+       <s-box background="strong" blockSize="6px" inlineSize={(current.count?count/current.count*100:0)+'%'}/>
+      </s-box>
+     </s-stack>)}
+    </s-stack>
+   </s-section>:null}
+   <LocalTable heading="Daily activity" label="Daily preorder activity"
+    columns={['Date (UTC)','Currency',{label:'Orders',format:'numeric'},{label:'Order value',format:'currency'},{label:'Net received',format:'currency'}]}
+    rows={current.daily.map(day=>({key:day.date+day.currency,cells:[formatCalendarDate(day.date),day.currency,day.orders,format(day.sales,day.currency),format(day.received,day.currency)]}))}
+    empty="No eligible preorders in this period" emptyDescription="Try a different date range." resetKey={key}/>
+   <s-section heading="How to read this report">
+    <s-stack gap="small">
+     <s-paragraph>Balances reflect the current amounts on tagged orders created during the selected period. To see payment transactions, open the orders in Shopify.</s-paragraph>
+     <s-text color="subdued">Excluded orders · {current.excluded.test} test · {current.excluded.cancelled} cancelled · {current.excluded.review} need review</s-text>
+    </s-stack>
+   </s-section></>:null}
+  </s-stack>
  </s-page>;
 }
 
@@ -34,7 +100,12 @@ const loadPublications=()=>v.publications();
 const nativePayments='shopify:admin/settings/payments';
 const nativeNotifications='shopify:admin/settings/notifications';
 const flow='shopify:admin/apps/flow';
-function SummaryRow({label,description,value,children}){return <s-stack direction="inline" alignItems="center" justifyContent="space-between" gap="base"><s-stack gap="small"><s-text type="strong">{label}</s-text>{description?<s-text color="subdued">{description}</s-text>:null}</s-stack>{children||<s-text>{value}</s-text>}</s-stack>;}
+function SummaryRow({label,description,value,children}){
+ return <ResponsiveGrid columns="1fr 1fr" breakpoint={360} gap="small">
+  <s-stack gap="small-200"><s-text type="strong">{label}</s-text>{description?<s-text color="subdued">{description}</s-text>:null}</s-stack>
+  <s-box>{children||<s-text>{value}</s-text>}</s-box>
+ </ResponsiveGrid>;
+}
 function ReadState({resource,label}){return resource.loading&&!resource.data?<s-stack direction="inline" gap="small" alignItems="center"><s-spinner accessibilityLabel={label}/><s-text color="subdued">Loading…</s-text></s-stack>:resource.error?<s-stack gap="small"><ErrorBanner error={resource.error}/><Button onClick={resource.reload}>Try again</Button></s-stack>:null;}
 function DefaultsSection({resource,onEdit}){
  const data=resource.data;
@@ -64,24 +135,33 @@ function GeneralContent({resource}){
  const [edit,setEdit]=useState(false);
  return <><DefaultsSection resource={resource} onEdit={()=>setEdit(true)}/>{edit&&resource.data?<GeneralEdit initial={resource.data} onClose={()=>setEdit(false)} onSaved={()=>resource.reload()}/>:null}</>;
 }
-function PaymentOverview({resource}){
+function PaymentSummary({resource}){
  const s=resource.data;
  return <s-section heading="Payments" subheading="Manage how customers pay their preorder advance and remaining balance."><Button slot="secondary-actions" href="/settings/payments">Manage</Button>{s?<s-stack gap="base"><SummaryRow label="Payment provider" value={paymentLabel(s.provider)}/><s-divider/><SummaryRow label="Sales channel" value={s.publicationId?'Online Store selected':'Not selected'}/><s-divider/><SummaryRow label="Checkout approval" description="Saved merchant verification, not a live gateway health check."><s-badge tone={s.approved?'success':'neutral'}>{s.approved?'Approval recorded':'Not approved'}</s-badge></SummaryRow></s-stack>:<ReadState resource={resource} label="Loading payment settings"/>}</s-section>;
 }
 function OrderProcessingSection(){return <s-section heading="Order processing" subheading="Preorders progress separately from ready-stock fulfillment."><Button slot="secondary-actions" href="/">View preorders</Button><s-stack gap="base"><SummaryRow label="Advance received" description="Shopify payment confirmation updates the preorder automatically." value="Request confirmed"/><s-divider/><SummaryRow label="Order progress" description="Operators update the status as orders are sourced, arrive and are delivered." value="Manual"/><s-divider/><s-text color="subdued">Pending → Request confirmed → Confirmed → Arrived → Delivered</s-text></s-stack></s-section>;}
 function NotificationsSection(){return <s-section heading="Notifications" subheading="Manage order confirmations and payment messages using Shopify's notification settings."><Button slot="secondary-actions" href={nativeNotifications}>Manage</Button><SummaryRow label="Customer notifications" value="Managed by Shopify"/></s-section>;}
 const settingsLinks=[
- {title:'General',description:'Default advance percentage and remaining balance terms',href:'/settings/general'},
- {title:'Payments',description:'Supported payment provider and checkout verification',href:'/settings/payments'},
- {title:'Order processing',description:'Preorder lifecycle, payment verification and manual fulfillment',href:'/settings/order-processing'},
- {title:'Notifications',description:'Order confirmations, payment messages and reminders',href:'/settings/notifications'},
- {title:'Storefront',description:'Theme integration, sales channel and campaign availability',href:'/settings/storefront'},
- {title:'Automations',description:'Shopify Flow classification, campaign closure and export',href:'/settings/automations'},
- {title:'Integrations',description:'Google Sheets and export receipts',href:'/settings/export'}
+ {title:'Order processing',description:'Preorder progress and fulfillment handoff',href:'/settings/order-processing',icon:'order'},
+ {title:'Notifications',description:'Customer messages and payment reminders',href:'/settings/notifications',icon:'notification'},
+ {title:'Storefront',description:'Sales channel, theme and customer account blocks',href:'/settings/storefront',icon:'store'}
+];
+const automationLinks=[
+ {title:'Automations',description:'Order classification, campaign closure and Shopify Flow',href:'/settings/automations',icon:'automation'},
+ {title:'Google Sheets export',description:'Export setup, receipts and campaign recovery',href:'/settings/export',icon:'export'}
 ];
 export function SettingsV2(){
- return <s-page heading="Settings" inlineSize="small"><s-section padding="none"><NavRows items={settingsLinks}/></s-section></s-page>;
+ const settings=useReadList(loadSettings,'store-settings');
+ return <s-page heading="Settings" inlineSize="small">
+  <s-stack gap="large">
+   <GeneralContent resource={settings}/>
+   <PaymentSummary resource={settings}/>
+   <s-section heading="Store operations" padding="none"><NavRows items={settingsLinks}/></s-section>
+   <s-section heading="Automations and integrations" padding="none"><NavRows items={automationLinks}/></s-section>
+  </s-stack>
+ </s-page>;
 }
+
 function SettingsPage({title,children}){return <s-page heading={title} inlineSize="small"><s-link slot="breadcrumb-actions" href="/settings">Settings</s-link>{children}</s-page>;}
 export function OrderProcessingV2(){return <SettingsPage title="Order processing"><OrderProcessingSection/><s-section heading="Manual fulfillment"><s-paragraph>Preorder progress is separate from Shopify fulfillment. Verify the actual payment and shipping details on the Shopify order before fulfillment.</s-paragraph><Button href="/">Manage preorders</Button></s-section></SettingsPage>;}
 export function NotificationsV2(){return <SettingsPage title="Notifications"><NotificationsSection/><s-section heading="Payment reminders"><s-paragraph>Manage eligible customer payment reminders in Shopify and Shopify Flow. The extension does not send messages by itself or guarantee a 24-hour payment deadline.</s-paragraph><Button href={flow}>Manage in Shopify Flow</Button></s-section></SettingsPage>;}

@@ -15,13 +15,13 @@ export const EmailField=({label,value,onChange,required=false,name,error})=><s-e
 export const Area=({label,value,onChange,details,required=false,name})=><s-text-area label={label} name={name||label} value={String(value??'')} details={details} required={required} onInput={e=>onChange(e.currentTarget.value)}/>;
 export const Select=({label,value,onChange,options,name,details,compact=false})=><s-select label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} name={name||label} value={value} details={details} onChange={e=>onChange(e.currentTarget.value)}>{options.map(o=>{const x=typeof o==='string'?{value:o,label:o}:o;return <s-option key={x.value} value={x.value} selected={value===x.value}>{x.label}</s-option>;})}</s-select>;
 export const Choice=({label,value,onChange,options,name,details,disabled=false})=><s-choice-list label={label} name={name||label} details={details} values={[value]} disabled={disabled} onChange={e=>{const v=e.currentTarget.values?.[0];if(v!==undefined)onChange(v);}}>{options.map(x=><s-choice key={x.value} value={x.value}>{x.label}{x.details?<s-text slot="details" color="subdued">{x.details}</s-text>:null}</s-choice>)}</s-choice-list>;
-export const ResponsiveGrid=({children,columns='minmax(0, 1fr) auto',breakpoint=560,gap='base'})=><s-query-container><s-grid gridTemplateColumns={'@container (inline-size > '+breakpoint+'px) '+columns+', minmax(0, 1fr)'} gap={gap}>{children}</s-grid></s-query-container>;
+export const ResponsiveGrid=({children,columns='1fr auto',breakpoint=560,gap='base'})=><s-query-container><s-grid gridTemplateColumns={'@container (inline-size > '+breakpoint+'px) '+columns+', 1fr'} gap={gap}>{children}</s-grid></s-query-container>;
 export const Check=({label,checked,onChange,details,name,compact=false,indeterminate=false,disabled=false})=><s-checkbox label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} indeterminate={indeterminate} disabled={disabled} name={name||label} checked={checked} details={details} onChange={e=>onChange(e.currentTarget.checked)}/>;
 export const Button=({children,primary=false,busy=false,disabled=false,slot,href,onClick,tone,variant,type='button',commandFor,command,icon,accessibilityLabel})=><s-button icon={icon} accessibilityLabel={accessibilityLabel} type={type} slot={slot} href={href} variant={variant||(primary?'primary':'secondary')} tone={tone} loading={busy} disabled={busy||disabled} onClick={onClick} commandFor={commandFor} command={command}>{children}</s-button>;
 export const Badge=({status})=><s-badge tone={['Open','Confirmed','Completed','Synced','Exported','Received','Connected','Ready for manual handoff'].includes(status)?'success':['Awaiting review','Awaiting deposit','Payment review','Expiry review','Review required','Scheduled','Pending','Cancelled request','Needs setup','Cancellation requested','Partially received','Needs attention'].includes(status)?'attention':'neutral'}>{status}</s-badge>;
 export const Row=({label,children})=><s-stack direction="inline" justifyContent="space-between" gap="base"><s-text color="subdued">{label}</s-text><s-text>{children}</s-text></s-stack>;
 export const ErrorBanner=({error})=>error?<s-banner tone="critical">{error}</s-banner>:null;
-export const Empty=({title,description,children})=><s-box padding="large"><s-stack gap="base" alignItems="center"><s-heading>{title}</s-heading>{description?<s-paragraph>{description}</s-paragraph>:null}{children}</s-stack></s-box>;
+export const Empty=({title,description,children})=><s-box padding="large"><s-grid gap="base" justifyItems="center"><s-heading>{title}</s-heading>{description?<s-paragraph color="subdued">{description}</s-paragraph>:null}{children}</s-grid></s-box>;
 export const Loading=({label="Loading details"})=> <s-section><s-box minBlockSize="160px" padding="large"><s-stack gap="base" alignItems="center" justifyContent="center"><s-spinner accessibilityLabel={label}/><s-text color="subdued">{label}…</s-text></s-stack></s-box></s-section>;
 export function useTask(){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');const lock=useRef(false);
@@ -32,29 +32,71 @@ export const toast=message=>{try{shopify.toast?.show?.(message);}catch{}};
 export function submitForm(e,task,fn){e?.preventDefault?.();const p=task.run(fn,{propagate:true});e?.waitUntil?.(p);return p;}
 // Keep same-resource content mounted during refresh; isolate detail caches by type and ID.
 export function useResource(load,key){return useReadList(load,'detail:'+key);}
-export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction,footer,error=false,label='Records'}){
+export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction,footer,error=false,label='Records',heading}){
  const headers=columns.map((c,i)=>typeof c==='string'?{label:c,listSlot:i===0?'primary':i===1?'secondary':'labeled'}:c);
  const cold=busy&&!rows.length;
- return <s-section padding="none" accessibilityLabel={label}><s-box minBlockSize="200px"><s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextpage={pagination?.next} onPreviouspage={pagination?.previous}>
- {filters?<s-box slot="filters">{filters}</s-box>:null}
- <s-table-header-row>{headers.map((h,i)=><s-table-header key={i} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row><s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{r.cells.map((v,j)=><s-table-cell key={j}>{v}</s-table-cell>)}</s-table-row>)}</s-table-body>
- </s-table>{!cold&&!rows.length&&!error?<Empty title={empty||'No results'} description={emptyDescription}>{emptyAction}</Empty>:null}</s-box>
- {footer?<><s-divider/><s-box padding="small">{footer}</s-box></>:null}</s-section>;
+ const showTable=rows.length>0||cold||!!pagination;
+ return <s-section padding="none" accessibilityLabel={label} heading={heading}>
+ {showTable||filters?<s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextpage={pagination?.next} onPreviouspage={pagination?.previous}>
+  {filters?<s-box slot="filters" padding="base">{filters}</s-box>:null}
+  {showTable?<s-table-header-row>{headers.map((h,i)=><s-table-header key={i} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row>:null}
+  {showTable?<s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{r.cells.map((v,j)=><s-table-cell key={j}>{v}</s-table-cell>)}</s-table-row>)}</s-table-body>:null}
+ </s-table>:null}
+ {!cold&&!rows.length&&!error?<Empty title={empty||'No results'} description={emptyDescription}>{emptyAction}</Empty>:null}
+ {footer?<><s-divider/><s-box padding="base">{footer}</s-box></>:null}</s-section>;
 }
-export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emptyAction,resetKey='',nextPage,footer,error,label}){
+export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emptyAction,resetKey='',nextPage,footer,error,label,heading}){
  const [selection,setSelection]=useState({key:resetKey,index:0});
  const p=pageSlice(rows,selection.key===resetKey?selection.index:0);
  const go=index=>setSelection({key:resetKey,index});
  const next=async()=>{if(p.hasNext){go(p.index+1);return;}if(nextPage?.hasNext&&!busy){const added=await nextPage.load();if(added&&p.rows.length>=25)go(p.index+1);}};
- return <Table columns={columns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
+ return <Table columns={columns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} heading={heading} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
 }
-export function NavRows({items}){return <s-stack gap="none">{items.map((v,i)=><s-box key={v.href}>{i?<s-divider/>:null}<s-clickable href={v.href} padding="base"><s-stack direction="inline" alignItems="center" justifyContent="space-between" gap="base"><s-stack gap="small"><s-text type="strong">{v.title}</s-text><s-text color="subdued">{v.description}</s-text></s-stack><s-icon type="chevron-right" accessibilityLabel="Open"/></s-stack></s-clickable></s-box>)}</s-stack>;}
+export function NavRows({items}){
+ return <s-stack gap="none">{items.map(({key,href,title,description,icon,detail},index)=><s-box key={key||title}>
+  {index>0?<s-divider/>:null}
+  <s-clickable href={href} padding="base">
+   <s-grid gridTemplateColumns={icon?'auto minmax(0, 1fr) auto':'minmax(0, 1fr) auto'} gap="base" alignItems="center">
+    {icon?<s-icon type={icon} tone="neutral"/>:null}
+    <s-stack gap="small-200"><s-text type="strong">{title}</s-text>{description?<s-text color="subdued">{description}</s-text>:null}</s-stack>
+    <s-stack direction="inline" gap="small" alignItems="center">{detail}<s-icon type="chevron-right" tone="neutral"/></s-stack>
+   </s-grid>
+  </s-clickable>
+ </s-box>)}</s-stack>;
+}
 
 export const Search=({label,placeholder,value,onChange,disabled=false})=><s-search-field label={label} labelAccessibilityVisibility="exclusive" placeholder={placeholder||label} value={value} disabled={disabled} onInput={e=>onChange(e.currentTarget.value)}/>;
 export function ViewGroup({value,options,onChange,label='Views'}){
  return <s-stack direction="inline" gap="small" accessibilityLabel={label}>{options.map(o=>{const x=typeof o==='string'?{value:o,label:o}:o;return <Button key={x.value} variant={value===x.value?'secondary':'tertiary'} onClick={()=>onChange(x.value)} accessibilityLabel={x.label+(value===x.value?', selected':'')}>{x.label}</Button>;})}</s-stack>;
 }
-export function FilterChips({items,clear}){return items.length?<s-stack direction="inline" gap="small" alignItems="center">{items.map(i=><s-clickable-chip key={i.key} removable accessibilityLabel={'Remove '+i.label+' filter'} onRemove={i.remove}>{i.label}</s-clickable-chip>)}<Button variant="tertiary" onClick={clear}>Clear all</Button></s-stack>:null;}
+export function FilterChips({items,clear}){return items.length?<s-stack direction="inline" gap="small" alignItems="center">{items.map(i=><s-clickable-chip key={i.key} removable accessibilityLabel={'Remove '+i.label+' filter'} onRemove={i.remove}>{i.label}</s-clickable-chip>)}<Button variant="tertiary" onClick={clear}>Clear filters</Button></s-stack>:null;}
+export function IndexControls({views,search,tools,children}){
+ return <s-stack gap="base">
+  {views?<>{views}<s-divider/></>:null}
+  {tools?<ResponsiveGrid breakpoint={420} gap="small">
+   {search}<s-stack direction="inline" gap="small" alignItems="center">{tools}</s-stack>
+  </ResponsiveGrid>:search}
+  {children}
+ </s-stack>;
+}
+export function IndexPopover({id,label,icon,children}){
+ return <><Button icon={icon} commandFor={id}>{label}</Button><s-popover id={id} inlineSize="260px">
+  <s-box padding="base"><s-stack gap="base">{children}</s-stack></s-box>
+ </s-popover></>;
+}
+export function SelectionActions({count,onClear,children}){
+ if(!count)return null;
+ return <s-box background="subdued" padding="small" borderRadius="base"><s-stack direction="inline" gap="small" alignItems="center">
+  <s-text type="strong">{count} selected</s-text>{children}<Button variant="tertiary" onClick={onClear}>Clear selection</Button>
+ </s-stack></s-box>;
+}
+export function Metric({label,value,detail}){
+ return <s-section accessibilityLabel={label}><s-stack gap="small">
+  <s-text type="strong">{label}</s-text>
+  <s-heading fontSize="large-300" accessibilityRole="presentation">{value}</s-heading>
+  {detail?<s-text color="subdued">{detail}</s-text>:null}
+ </s-stack></s-section>;
+}
 export function useReadList(load,key){
  const initial=()=>{const x=readCache.peek(key);return {key,data:x?.value??null,loading:!x?.fresh,error:''};};
  const [snapshot,setSnapshot]=useState(initial),[revision,setRevision]=useState(0);
