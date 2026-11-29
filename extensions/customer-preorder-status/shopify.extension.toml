@@ -4,6 +4,7 @@ api_version = "2026-10"
 type = "ui_extension"
 name = "Preorder progress"
 handle = "preorder-customer-progress"
+uid = "c0103e49-b063-c1cd-e1d1-6f7942af2b5f0b704998"
 
 [[extensions.targeting]]
 target = "customer-account.order-status.block.render"
