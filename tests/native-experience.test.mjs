@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {reportWindow,recentWindow,orderQuery,productSort,collectReport,summarizeReport,plainDescription,toggleSelected,campaignScheduleState} from '../shared/models/native-report.mjs';
 import {listOrders,ORDER_TAG} from '../shared/models/store-v2.mjs';
+import {activityPreset,orderActivity} from '../extensions/app-home/src/pages/analytics-series.mjs';
 test('date windows include entire final UTC day and adjacent equal comparison',()=>{
  const w=reportWindow('2026-11-01','2026-11-30');
  assert.equal(w.end,'2026-12-01T00:00:00.000Z');assert.deepEqual(w.previous,{from:'2026-10-02',to:'2026-10-31'});
@@ -28,6 +29,15 @@ test('analytics separates currencies and excludes test, cancelled and review ord
  const rows=[{...order,id:'a',f:{...f,currency:'BDT'}},{...order,id:'b',f:{...f,currency:'USD'}},{...order,test:true},{...order,cancelledAt:'x'},{...order,f:{review:true}},{...order,createdAt:'2026-12-01T00:00:00Z'}];
  const report=summarizeReport(rows,o=>o.f,()=> 'Confirmed',w);
  assert.equal(report.count,2);assert.equal(report.verified,2);assert.equal(report.totals.BDT.sales,100);assert.equal(report.totals.USD.sales,100);assert.deepEqual(report.excluded,{test:1,cancelled:1,review:1});
+});
+test('analytics aligns matching intervals and includes dates with zero orders',()=>{
+ const window=reportWindow('2026-11-01','2026-11-03');
+ const {interval,buckets}=orderActivity(window,[{date:'2026-11-01',orders:2},{date:'2026-11-01',orders:1}],undefined);
+ assert.equal(interval,1);
+ assert.deepEqual(buckets.map(x=>x.count),[3,0,0]);
+ const compared=orderActivity(window,[],[{date:window.previous.to,orders:4}]);
+ assert.deepEqual(compared.buckets.map(x=>x.previousCount),[0,0,4]);
+ assert.deepEqual(activityPreset(7,Date.parse('2026-11-30T17:00:00Z')),{from:'2026-11-24',to:'2026-11-30'});
 });
 test('plain creation descriptions cannot inject HTML',()=>assert.equal(plainDescription('<script>\n&'),'<p>&lt;script&gt;<br>&amp;</p>'));
 test('native creation, settings and analytics routes are wired',()=>{

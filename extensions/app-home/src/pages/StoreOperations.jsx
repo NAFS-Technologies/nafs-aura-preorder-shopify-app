@@ -4,8 +4,8 @@ import * as v from '../../../../shared/models/store-v2.mjs';
 import {recentWindow,reportWindow,collectReport,summarizeReport} from '../../../../shared/models/native-report.mjs';
 import {operationalReport,purchaseCsv,operationsState,receivingLines,eligibleForReceiving,saveOperation,ISSUE_TYPES,hasOpenIssues} from '../../../../shared/models/operations.mjs';
 import {orderViewHref} from '../../../../shared/models/worklists.mjs';
-import {Button,Field,Area,Select,NumberField,Row,ErrorBanner,Loading,LocalTable,ResponsiveGrid,NavRows,Metric,useTask,useReadList,toast} from '../ui/Native.jsx';
-import {formatDate,shortId,matchAny} from '../ui/presentation.mjs';
+import {Button,Field,Area,Select,NumberField,Row,ErrorBanner,Loading,LocalTable,ResponsiveGrid,NavRows,Metric,IndexControls,IndexPopover,ViewGroup,Search,FilterChips,useTask,useReadList,toast} from '../ui/Native.jsx';
+import {formatDate,formatCalendarDate,shortId,matchAny} from '../ui/presentation.mjs';
 import {ConfirmDialog} from './StoreCatalog.jsx';
 export function OverviewV2(){
  const range=recentWindow(),w=reportWindow(range.from,range.to);
@@ -69,17 +69,182 @@ export function OverviewV2(){
  </s-page>;
 }
 
+const purchaseViews=[
+ {value:'all',label:'All requirements'},
+ {value:'outstanding',label:'Outstanding'},
+ {value:'received',label:'Received'},
+ {value:'review',label:'Needs review'}
+];
+const purchaseSorts=[
+ {value:'vendor',label:'Vendor, A–Z'},
+ {value:'product',label:'Product, A–Z'},
+ {value:'outstanding',label:'Outstanding, highest first'}
+];
+const quantityColumns=[
+ {label:'Required',format:'numeric'},
+ {label:'Received',format:'numeric'},
+ {label:'Outstanding',format:'numeric'}
+];
+const vendorKey=vendor=>'vendor:'+vendor;
+const orderHref=id=>'/orders/'+shortId(id);
+
+function RequirementStatus({group,needsReview}){
+ if(needsReview)return <s-badge tone="attention">Needs review</s-badge>;
+ if(!group.outstanding)return <s-badge tone="success">Received</s-badge>;
+ return <s-badge tone="neutral">{group.received?'Partially received':'Outstanding'}</s-badge>;
+}
+
+function RequirementDetails({group,needsReview,onClose}){
+ return <s-modal id="procurement-requirement" heading={group?.title||'Purchase requirement'} size="large" onAfterhide={onClose}>
+  {group?<s-stack gap="base">
+   <s-section heading="Requirement details">
+    <s-stack gap="base">
+     <RequirementStatus group={group} needsReview={needsReview}/>
+     <ResponsiveGrid columns="1fr 1fr">
+      <s-stack gap="small">
+       {group.variant?<Row label="Variant">{group.variant}</Row>:null}
+       <Row label="Vendor">{group.vendor||'Unassigned'}</Row>
+       <Row label="SKU">{group.sku||'—'}</Row>
+      </s-stack>
+      <s-stack gap="small">
+       <Row label="Required">{group.required}</Row>
+       <Row label="Received">{group.received}</Row>
+       <Row label="Outstanding">{group.outstanding}</Row>
+      </s-stack>
+     </ResponsiveGrid>
+     {group.overReceived?<s-banner tone="warning">{group.overReceived} units were recorded above the required quantities. Review the preorder lines before purchasing.</s-banner>:null}
+    </s-stack>
+   </s-section>
+   <LocalTable heading="Preorder lines" label="Preorder lines" columns={['Preorder',...quantityColumns]}
+    rows={group.orders.map(order=>({key:order.lineId,cells:[
+     <s-link href={orderHref(order.id)}>{order.name}</s-link>,order.required,order.received,Math.max(0,order.required-order.received)
+    ]}))} resetKey={group.key}/>
+  </s-stack>:null}
+  <Button slot="primary-action" primary commandFor="procurement-requirement" command="--hide">Done</Button>
+ </s-modal>;
+}
+
 export function ProcurementV2(){
- const [draft,setDraft]=useState(()=>recentWindow()),[range,setRange]=useState(()=>recentWindow()),[query,setQuery]=useState(''),[error,setError]=useState(''),[showCsv,setShowCsv]=useState(false);
- const res=useReadList(()=>operationalReport(range.from,range.to),'procurement:'+range.from+':'+range.to);
- const rows=(res.data?.groups||[]).filter(g=>matchAny([g.title,g.variant,g.sku,g.vendor],query));
- const apply=()=>{try{reportWindow(draft.from,draft.to);setRange({...draft});setError('');setShowCsv(false);}catch(e){setError(e.message);}};
- return <s-page heading="Procurement" inlineSize="large"><Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button><Button slot="primary-action" primary disabled={!rows.length||res.loading||!!res.error||!!res.data?.unavailable.length||!!res.data?.excluded.length} onClick={()=>setShowCsv(x=>!x)}>{showCsv?'Hide purchase list':'Purchase list CSV'}</Button><ErrorBanner error={error||res.error}/>
-  <s-section><s-stack gap="base"><ResponsiveGrid columns="repeat(2, minmax(0, 1fr))"><s-date-field label="From (UTC)" value={draft.from} onChange={e=>setDraft(x=>({...x,from:e.currentTarget.value}))}/><s-date-field label="To (UTC)" value={draft.to} onChange={e=>setDraft(x=>({...x,to:e.currentTarget.value}))}/></ResponsiveGrid><Button onClick={apply}>Apply dates</Button><s-text color="subdued">Order creation dates: {range.from} – {range.to}. Only verified, eligible preorder lines are included. Existing arrival statuses are not treated as receiving records.</s-text></s-stack></s-section>
-  {res.loading&&!res.data?<Loading label="Reading preorder line items"/>:res.data&&!res.error?<>{res.data.unavailable.length||res.data.excluded.length?<s-section heading="Requires review"><s-banner tone="warning">Resolve open issues or unavailable orders before exporting this purchase list.</s-banner>{[...res.data.unavailable,...res.data.excluded].map((r,i)=><s-box key={r.id+i}><s-link href={'/orders/'+shortId(r.id)}>{r.name}</s-link><s-text color="subdued">{r.reason}</s-text></s-box>)}</s-section>:null}
-   <LocalTable label="Purchase requirements" columns={['Product','Vendor','SKU',{label:'Required',format:'numeric'},{label:'Received',format:'numeric'},{label:'Outstanding',format:'numeric'},'Orders']} rows={rows.map(g=>({key:g.key,cells:[<s-stack gap="small"><s-text type="strong">{g.title}</s-text><s-text color="subdued">{g.variant}</s-text>{g.overReceived?<s-badge tone="attention">Over received: {g.overReceived}</s-badge>:null}</s-stack>,g.vendor||'—',g.sku||'—',g.required,g.received,g.outstanding,<s-stack gap="small">{g.orders.map(o=><s-link key={o.lineId} href={'/orders/'+shortId(o.id)}>{o.name} · {o.received}/{o.required}</s-link>)}</s-stack>]}))} filters={<s-search-field label="Search products or SKU" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>} empty="No eligible purchase requirements" resetKey={query+'|'+range.from+'|'+range.to}/>
-   {showCsv&&!res.data.unavailable.length&&!res.data.excluded.length?<s-section heading="Purchase list CSV"><s-paragraph>Copy this CSV into your supplier purchase spreadsheet. Quantities represent the selected date range and search.</s-paragraph><s-text-area label="CSV" value={purchaseCsv(rows)} readOnly/></s-section>:null}
-  </>:null}</s-page>;
+ const [range,setRange]=useState(recentWindow);
+ const [draft,setDraft]=useState(range),[dateError,setDateError]=useState('');
+ const [query,setQuery]=useState(''),[view,setView]=useState('all'),[vendor,setVendor]=useState(''),[sort,setSort]=useState('vendor');
+ const [selected,setSelected]=useState(null);
+ const reportKey='procurement:'+range.from+':'+range.to;
+ const res=useReadList(()=>operationalReport(range.from,range.to),reportKey);
+ const groups=res.data?.groups||[];
+ const exceptions=new Map();
+ for(const order of [...(res.data?.unavailable||[]),...(res.data?.excluded||[])]){
+  if(!exceptions.has(order.id))exceptions.set(order.id,{name:order.name,reasons:new Set()});
+  exceptions.get(order.id).reasons.add(order.reason);
+ }
+ const needsReview=group=>group.overReceived>0||group.orders.some(order=>exceptions.has(order.id));
+ const vendorOptions=[{value:'',label:'All vendors'},...[...new Set(groups.map(group=>group.vendor))]
+  .sort((a,b)=>a.localeCompare(b)).map(name=>({value:vendorKey(name),label:name||'Unassigned'}))];
+ const rows=groups.filter(group=>{
+  if(vendor&&vendorKey(group.vendor)!==vendor)return false;
+  if(view==='outstanding'&&!group.outstanding)return false;
+  if(view==='received'&&(group.outstanding||needsReview(group)))return false;
+  if(view==='review'&&!needsReview(group))return false;
+  return matchAny([group.title,group.variant,group.sku,group.vendor],query);
+ });
+ const byProduct=(a,b)=>a.title.localeCompare(b.title)||a.variant.localeCompare(b.variant);
+ if(sort==='product')rows.sort(byProduct);
+ if(sort==='outstanding')rows.sort((a,b)=>b.outstanding-a.outstanding||byProduct(a,b));
+ const detail=groups.find(group=>group.key===selected);
+ const filtered=!!(query.trim()||vendor||view!=='all');
+ const canExport=rows.length>0&&!res.loading&&!res.error&&!exceptions.size;
+ const period=formatCalendarDate(range.from)+' – '+formatCalendarDate(range.to);
+ const clearFilters=()=>{setQuery('');setVendor('');setView('all');};
+ const changeDate=(field,value)=>{
+  setDraft(current=>({...current,[field]:value}));
+  setDateError('');
+ };
+ const applyDates=()=>{
+  try{
+   reportWindow(draft.from,draft.to);
+   setRange({...draft});
+   setVendor('');
+   setSelected(null);
+   setDateError('');
+  }catch(error){setDateError(error.message);}
+ };
+
+ return <s-page heading="Procurement" inlineSize="large">
+  <Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button>
+  <Button slot="primary-action" primary disabled={!canExport} commandFor="procurement-csv" command="--show">Purchase list CSV</Button>
+  <s-stack gap="base">
+   <s-section heading="Order period">
+    <s-stack gap="base">
+     <ResponsiveGrid columns="1fr 1fr">
+      <s-date-field label="From (UTC)" value={draft.from} onChange={event=>changeDate('from',event.currentTarget.value)}/>
+      <s-date-field label="To (UTC)" value={draft.to} onChange={event=>changeDate('to',event.currentTarget.value)}/>
+     </ResponsiveGrid>
+     <s-stack direction="inline" alignItems="center" gap="base">
+      <Button disabled={draft.from===range.from&&draft.to===range.to} onClick={applyDates}>Apply dates</Button>
+      <s-text color="subdued">{period} · UTC</s-text>
+     </s-stack>
+     <ErrorBanner error={dateError}/>
+    </s-stack>
+   </s-section>
+   <ErrorBanner error={res.error}/>
+   {res.loading&&!res.data?<Loading label="Reading preorder line items"/>:null}
+   {res.data&&!res.error?<>
+    {exceptions.size?<s-banner tone="warning" heading="Purchase list needs review">
+     <s-stack gap="small">
+      <s-text>Review {exceptions.size} flagged {exceptions.size===1?'preorder':'preorders'} before exporting this report.</s-text>
+      <Button commandFor="procurement-exceptions" command="--show">Review preorders</Button>
+     </s-stack>
+    </s-banner>:null}
+    <LocalTable heading="Purchase requirements" label="Purchase requirements"
+     columns={['Product','Vendor','SKU',{label:'Status',listSlot:'inline'},...quantityColumns,{label:'Preorders',format:'numeric'}]}
+     rows={rows.map(group=>({key:group.key,cells:[
+      <s-stack gap="small-200" alignItems="start">
+       <Button variant="tertiary" accessibilityLabel={'View purchase requirement for '+[group.title,group.variant].filter(Boolean).join(', ')}
+        commandFor="procurement-requirement" command="--show" onClick={()=>setSelected(group.key)}>{group.title}</Button>
+       {group.variant?<s-text color="subdued">{group.variant}</s-text>:null}
+      </s-stack>,
+      group.vendor||'—',group.sku||'—',<RequirementStatus group={group} needsReview={needsReview(group)}/>,
+      group.required,group.received,group.outstanding,new Set(group.orders.map(order=>order.id)).size
+     ]}))}
+     filters={<IndexControls
+      views={<ViewGroup label="Purchase views" value={view} options={purchaseViews} onChange={setView}/>}
+      search={<Search label="Search products, variants, SKUs or vendors" placeholder="Search purchase requirements" value={query} onChange={setQuery}/>}
+      tools={<>
+       <IndexPopover id="procurement-vendor" label="Filter" icon="filter">
+        <Select label="Vendor" value={vendor} options={vendorOptions} onChange={setVendor}/>
+       </IndexPopover>
+       <IndexPopover id="procurement-sort" label="Sort" icon="sort">
+        <Select label="Sort purchase requirements" value={sort} options={purchaseSorts} onChange={setSort}/>
+       </IndexPopover>
+      </>}>
+      <FilterChips items={vendor?[{key:'vendor',label:vendorOptions.find(option=>option.value===vendor)?.label||'Vendor',remove:()=>setVendor('')}]:[]} clear={clearFilters}/>
+     </IndexControls>}
+     empty={filtered?'No matching requirements':'No eligible purchase requirements'}
+     emptyDescription={filtered?'Change the search, view or vendor filter.':'Choose an order period with payment-verified preorders ready for procurement.'}
+     emptyAction={filtered?<Button onClick={clearFilters}>Clear filters</Button>:null}
+     footer={<s-text color="subdued">{rows.length} of {groups.length} requirements · {res.data.verifiedOrders} eligible preorders in this period</s-text>}
+     resetKey={JSON.stringify([reportKey,query,view,vendor,sort])}/>
+   </>:null}
+  </s-stack>
+  <RequirementDetails group={detail} needsReview={detail&&needsReview(detail)} onClose={()=>setSelected(null)}/>
+  <s-modal id="procurement-exceptions" heading="Preorders requiring review" size="large">
+   <LocalTable label="Preorders requiring review" columns={['Preorder','Reason']}
+    rows={[...exceptions].map(([id,{name,reasons}])=>({key:id,cells:[
+     <s-link href={orderHref(id)}>{name}</s-link>,
+     <s-stack gap="small">{[...reasons].map(reason=><s-text key={reason}>{reason}</s-text>)}</s-stack>
+    ]}))}
+    empty="No flagged preorders" resetKey={reportKey}/>
+   <Button slot="primary-action" primary commandFor="procurement-exceptions" command="--hide">Done</Button>
+  </s-modal>
+  <s-modal id="procurement-csv" heading="Purchase list CSV" size="large">
+   {canExport?<s-stack gap="base">
+    <s-text color="subdued">{period} · UTC · {rows.length} matching {rows.length===1?'requirement':'requirements'}</s-text>
+    <s-paragraph>Copy the CSV to your supplier purchase spreadsheet. It includes all matching requirements across pages.</s-paragraph>
+    <s-text-area label="CSV" value={purchaseCsv(rows)} readOnly/>
+   </s-stack>:<s-paragraph>The purchase list is currently unavailable.</s-paragraph>}
+   <Button slot="primary-action" primary commandFor="procurement-csv" command="--hide">Done</Button>
+  </s-modal>
+ </s-page>;
 }
 export function OrderOperations({order,reload,busy}){
  const state=operationsState(order),canReceive=eligibleForReceiving(order),[modal,setModal]=useState(null),[note,setNote]=useState(''),[amount,setAmount]=useState(''),[type,setType]=useState(ISSUE_TYPES[0]);

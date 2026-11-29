@@ -13,7 +13,7 @@ export const NumberField=({label,value,onChange,details,min=0,max,required=false
 export const MoneyField=({label,value,onChange,required=false,name,min=0})=><s-money-field label={label} name={name||label} currencyCode="BDT" min={min} value={String(value??'')} required={required} onInput={e=>onChange(e.currentTarget.value)}/>;
 export const EmailField=({label,value,onChange,required=false,name,error})=><s-email-field label={label} name={name||label} autocomplete="email" value={String(value??'')} required={required} error={error} onInput={e=>onChange(e.currentTarget.value)}/>;
 export const Area=({label,value,onChange,details,required=false,name})=><s-text-area label={label} name={name||label} value={String(value??'')} details={details} required={required} onInput={e=>onChange(e.currentTarget.value)}/>;
-export const Select=({label,value,onChange,options,name,details,compact=false})=><s-select label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} name={name||label} value={value} details={details} onChange={e=>onChange(e.currentTarget.value)}>{options.map(o=>{const x=typeof o==='string'?{value:o,label:o}:o;return <s-option key={x.value} value={x.value} selected={value===x.value}>{x.label}</s-option>;})}</s-select>;
+export const Select=({label,value,onChange,options,name,details,compact=false,disabled=false})=><s-select label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} name={name||label} value={value} details={details} disabled={disabled} onChange={e=>onChange(e.currentTarget.value)}>{options.map(o=>{const x=typeof o==='string'?{value:o,label:o}:o;return <s-option key={x.value} value={x.value} selected={value===x.value}>{x.label}</s-option>;})}</s-select>;
 export const Choice=({label,value,onChange,options,name,details,disabled=false})=><s-choice-list label={label} name={name||label} details={details} values={[value]} disabled={disabled} onChange={e=>{const v=e.currentTarget.values?.[0];if(v!==undefined)onChange(v);}}>{options.map(x=><s-choice key={x.value} value={x.value}>{x.label}{x.details?<s-text slot="details" color="subdued">{x.details}</s-text>:null}</s-choice>)}</s-choice-list>;
 export const ResponsiveGrid=({children,columns='1fr auto',breakpoint=560,gap='base'})=><s-query-container><s-grid gridTemplateColumns={'@container (inline-size > '+breakpoint+'px) '+columns+', 1fr'} gap={gap}>{children}</s-grid></s-query-container>;
 export const Check=({label,checked,onChange,details,name,compact=false,indeterminate=false,disabled=false})=><s-checkbox label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} indeterminate={indeterminate} disabled={disabled} name={name||label} checked={checked} details={details} onChange={e=>onChange(e.currentTarget.checked)}/>;
@@ -32,25 +32,28 @@ export const toast=message=>{try{shopify.toast?.show?.(message);}catch{}};
 export function submitForm(e,task,fn){e?.preventDefault?.();const p=task.run(fn,{propagate:true});e?.waitUntil?.(p);return p;}
 // Keep same-resource content mounted during refresh; isolate detail caches by type and ID.
 export function useResource(load,key){return useReadList(load,'detail:'+key);}
-export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction,footer,error=false,label='Records',heading}){
- const headers=columns.map((c,i)=>typeof c==='string'?{label:c,listSlot:i===0?'primary':i===1?'secondary':'labeled'}:c);
+export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction,footer,error=false,label='Records',heading,hiddenColumns=[]}){
+ const headers=columns.map((column,index)=>({
+  ...(typeof column==='string'?{label:column,listSlot:index===0?'primary':index===1?'secondary':'labeled'}:column),
+  index
+ })).filter(header=>!hiddenColumns.includes(header.label));
  const cold=busy&&!rows.length;
  const showTable=rows.length>0||cold||!!pagination;
  return <s-section padding="none" accessibilityLabel={label} heading={heading}>
  {showTable||filters?<s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextpage={pagination?.next} onPreviouspage={pagination?.previous}>
   {filters?<s-box slot="filters" padding="base">{filters}</s-box>:null}
-  {showTable?<s-table-header-row>{headers.map((h,i)=><s-table-header key={i} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row>:null}
-  {showTable?<s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{r.cells.map((v,j)=><s-table-cell key={j}>{v}</s-table-cell>)}</s-table-row>)}</s-table-body>:null}
+  {showTable?<s-table-header-row>{headers.map(h=><s-table-header key={h.index} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row>:null}
+  {showTable?<s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{headers.map(h=><s-table-cell key={h.index}>{r.cells[h.index]}</s-table-cell>)}</s-table-row>)}</s-table-body>:null}
  </s-table>:null}
  {!cold&&!rows.length&&!error?<Empty title={empty||'No results'} description={emptyDescription}>{emptyAction}</Empty>:null}
  {footer?<><s-divider/><s-box padding="base">{footer}</s-box></>:null}</s-section>;
 }
-export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emptyAction,resetKey='',nextPage,footer,error,label,heading}){
+export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emptyAction,resetKey='',nextPage,footer,error,label,heading,hiddenColumns}){
  const [selection,setSelection]=useState({key:resetKey,index:0});
  const p=pageSlice(rows,selection.key===resetKey?selection.index:0);
  const go=index=>setSelection({key:resetKey,index});
  const next=async()=>{if(p.hasNext){go(p.index+1);return;}if(nextPage?.hasNext&&!busy){const added=await nextPage.load();if(added&&p.rows.length>=25)go(p.index+1);}};
- return <Table columns={columns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} heading={heading} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
+ return <Table columns={columns} hiddenColumns={hiddenColumns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} heading={heading} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
 }
 export function NavRows({items}){
  return <s-stack gap="none">{items.map(({key,href,title,description,icon,detail},index)=><s-box key={key||title}>
@@ -83,6 +86,14 @@ export function IndexPopover({id,label,icon,children}){
  return <><Button icon={icon} commandFor={id}>{label}</Button><s-popover id={id} inlineSize="260px">
   <s-box padding="base"><s-stack gap="base">{children}</s-stack></s-box>
  </s-popover></>;
+}
+export function ColumnOptions({labels,hidden,onChange}){
+ return <s-stack gap="small">
+  <s-heading>Columns</s-heading>
+  {labels.map(label=><Check key={label} label={label} checked={!hidden.includes(label)}
+   onChange={visible=>onChange(visible?hidden.filter(value=>value!==label):[...hidden,label])}/>)}
+  {hidden.length?<Button variant="tertiary" onClick={()=>onChange([])}>Restore columns</Button>:null}
+ </s-stack>;
 }
 export function SelectionActions({count,onClear,children}){
  if(!count)return null;

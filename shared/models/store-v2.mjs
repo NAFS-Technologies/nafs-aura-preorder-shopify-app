@@ -96,6 +96,24 @@ export async function createCampaign(title,api=admin,details={}){
  return c;
 }
 export async function recoverCampaign(id,api=admin){const c=await getCampaign(id,api),p=await readPrivate(api,[COLLECTIONS]);await atomicWrite(api,[privateWrite(p.owner,p.fields[0],{ids:[...new Set([c.id,...(p.fields[0].value?.ids||[])])]})]);return c;}
+export async function updateCatalogDetails(kind,id,input,original,api=admin){
+ const product=kind==='product';
+ if(!product&&kind!=='campaign')throw Error('Unknown catalog resource.');
+ const current=await (product?getProduct(id,api):getCampaign(id,api));
+ const fields=product?['title','description','vendor','productType']:['title','description'];
+ const patch={id:current.id};
+ for(const field of fields){
+  const value=String(input[field]??'').trim();
+  if(value===String(original[field]??'').trim())continue;
+  if(current[field]!==original[field]||field==='description'&&current.descriptionHtml!==original.descriptionHtml)throw Error('These details changed elsewhere. Refresh and try again.');
+  if(field==='title'&&(!value||value.length>255))throw Error('Enter a title of 1–255 characters.');
+  if(field==='description')patch.descriptionHtml=plainDescription(value);
+  else patch[field]=value.slice(0,255);
+ }
+ if(Object.keys(patch).length===1)return current;
+ if(product)return mutation(await api('mutation EditPreorderProduct($product:ProductUpdateInput!){productUpdate(product:$product){product{id title} userErrors{field message}}}',{product:patch}),'productUpdate').product;
+ return mutation(await api('mutation EditPreorderCampaign($collection:CollectionUpdateInput!){collectionUpdate(collection:$collection){collection{id title} userErrors{field message}}}',{collection:patch}),'collectionUpdate').collection;
+}
 export async function updateCampaign(id,input,api=admin,expectedDigest){
  const c=await getCampaign(id,api);
  if(expectedDigest!==undefined&&(c.config?.compareDigest??null)!==expectedDigest)throw Error('This campaign changed elsewhere. Refresh before editing.');

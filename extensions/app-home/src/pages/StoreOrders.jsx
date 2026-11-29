@@ -7,7 +7,7 @@ import * as v from '../../../../shared/models/store-v2.mjs';
 import {admin,format,toMinor} from '../../../../shared/models/shopify.mjs';
 import {formatDate,shortId} from '../ui/presentation.mjs';
 import {BULK_LIMIT,toggleSelected} from '../../../../shared/models/native-report.mjs';
-import {Button,Check,Select,Field,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,FilterChips,IndexControls,IndexPopover,SelectionActions,ResponsiveGrid,useTask,usePagedList,useReadList,useResource,toast} from '../ui/Native.jsx';
+import {Button,Check,Select,Field,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,FilterChips,IndexControls,IndexPopover,ColumnOptions,SelectionActions,ResourceMenu,useTask,usePagedList,useReadList,toast} from '../ui/Native.jsx';
 import {ConfirmDialog} from './StoreCatalog.jsx';
 const href=o=>'/orders/'+shortId(o.id),nextStage={'Request confirmed':'Confirmed','Confirmed':'Arrived','Arrived':'Delivered'};
 const money=bag=>format(toMinor(bag.shopMoney.amount,bag.shopMoney.currencyCode),bag.shopMoney.currencyCode);
@@ -15,6 +15,7 @@ export function Status({value}){return <s-badge tone={['Delivered','Paid','Expor
 const humanStatus=value=>String(value||'Unknown').toLowerCase().replace(/_/g,' ').replace(/^./,x=>x.toUpperCase());
 const financialLabel=o=>humanStatus(o.displayFinancialStatus);
 const options=ORDER_VIEWS.map(x=>({value:x,label:x}));
+const optionalColumns=['Date','Customer','Total','Fulfillment','Export'];
 function BulkDialog({ids,kind,onClose,onDone}){
  const [target,setTarget]=useState('Confirmed'),task=useTask(),modal=useRef(null);
  useEffect(()=>{modal.current?.showOverlay?.();},[]);
@@ -24,6 +25,7 @@ function BulkDialog({ids,kind,onClose,onDone}){
 export function OrdersV2(){
  const loc=useLocation(),currentView=normalizeView(loc.query||{}),{query:search,status,exported,payment,sort}=currentView;
  const [query,setQuery]=useState(search),[selected,setSelected]=useState([]),[action,setAction]=useState(null),[error,setError]=useState('');
+ const [hiddenColumns,setHiddenColumns]=useState([]);
  const viewTask=useTask(),views=useReadList(()=>savedViews(),'saved-order-views'),[viewName,setViewName]=useState(''),[viewAction,setViewAction]=useState(null);
  const applyView=raw=>{const n=normalizeView(raw);setQuery(n.query);setSelected([]);loc.route(orderViewHref(n),true);};
  const patchView=patch=>applyView({...currentView,query:query.trim(),...patch});
@@ -49,7 +51,7 @@ export function OrdersV2(){
  return <s-page heading="Preorders" inlineSize="large">
   <Button slot="secondary-actions" busy={list.loading} onClick={list.reload}>Refresh</Button>
   <ErrorBanner error={list.error||error||views.error||viewTask.error}/>
-  <LocalTable label="Preorders" busy={list.loading} error={!!list.error} nextPage={nextPage}
+  <LocalTable label="Preorders" hiddenColumns={hiddenColumns} busy={list.loading} error={!!list.error} nextPage={nextPage}
    resetKey={search+'|'+status+'|'+exported+'|'+payment+'|'+sort}
    columns={[
     {label:'Selection',listSlot:'kicker',content:<Check compact label="Select up to 100 matching loaded orders" checked={all} indeterminate={!all&&!!ids.length} onChange={()=>setSelected(all?[]:selectable.map(x=>x.id))}/>},
@@ -83,9 +85,11 @@ export function OrdersV2(){
       <Select label="Export status" value={exported} onChange={setExported}
        options={['All','Not exported','Queued','Exported','Update required'].map(value=>({value,label:value==='All'?'All export statuses':value}))}/>
      </IndexPopover>
-     <IndexPopover id="order-sort" label="Sort" icon="sort">
+     <IndexPopover id="order-sort" label="Display options" icon="sort">
       <Select label="Sort preorders by" value={sort} onChange={setSort}
        options={[{value:'newest',label:'Newest first'},{value:'oldest',label:'Oldest first'},{value:'total',label:'Highest total'}]}/>
+      <s-divider/>
+      <ColumnOptions labels={optionalColumns} hidden={hiddenColumns} onChange={setHiddenColumns}/>
      </IndexPopover>
      <IndexPopover id="order-saved-views" label="Saved views">
       {sharedViews.length?<Select label="Open a shared view" value="" onChange={name=>{
@@ -113,10 +117,120 @@ export function OrdersV2(){
    </s-stack>:null}/>
  {action?<BulkDialog kind={action} ids={ids} onClose={()=>setAction(null)} onDone={done}/>:null}{viewAction?<ConfirmDialog title={viewAction==='save'?'Save shared view':'Remove shared view'} description={viewAction==='save'?'Save status, payment, export and sorting filters for staff. Customer search text is not stored.':'Remove a view from the shared saved views list.'} onClose={()=>setViewAction(null)} onConfirm={saveView} confirmLabel={viewAction==='save'?'Save':'Remove'} critical={viewAction==='remove'}>{viewAction==='save'?<Field label="View name" value={viewName} onChange={setViewName} required/>:<Select label="Saved view" value={viewName} onChange={setViewName} options={views.data.views.map(x=>({value:x.name,label:x.name}))}/>}</ConfirmDialog>:null}</s-page>;
 }
-function Address({title,a}){return <s-stack gap="small"><s-heading>{title}</s-heading>{a?<s-stack gap="none">{[a.name,a.address1,a.address2,[a.city,a.province,a.zip].filter(Boolean).join(' '),a.country,a.phone].filter(Boolean).map((t,i)=><s-text key={i}>{t}</s-text>)}</s-stack>:<s-text color="subdued">No address provided</s-text>}</s-stack>;}
+function Address({title,address}){
+ const lines=address?[address.name,address.address1,address.address2,[address.city,address.province,address.zip].filter(Boolean).join(' '),address.country,address.phone].filter(Boolean):[];
+ return <s-stack gap="small">
+  <s-text type="strong">{title}</s-text>
+  {lines.length?<s-stack gap="none">{lines.map((line,index)=><s-text key={index}>{line}</s-text>)}</s-stack>:<s-text color="subdued">No address provided</s-text>}
+ </s-stack>;
+}
+
 export function OrderV2({id}){
- const res=useReadList(()=>v.getOrder('gid://shopify/Order/'+id),'store-order:'+id),[action,setAction]=useState(null),task=useTask(),o=res.data,f=o&&v.financials(o),status=o&&v.orderStatus(o),next=o&&v.transitionAllowed(o,nextStage[status])?nextStage[status]:null;
- const done=async()=>{if(action==='export')await v.queueExport(o.id);else await v.setOrderStatus(o.id,action);setAction(null);res.reload();toast(action==='export'?'Export queued':'Status updated');};
- const publishProgress=()=>task.run(async()=>{await v.publishCustomerProgress(o.id);res.reload();toast('Customer progress updated');});
- return <s-page heading={o?.name||'Preorder'} inlineSize="base"><s-link slot="breadcrumb-actions" href="/">Preorders</s-link>{next?<Button slot="primary-action" primary disabled={res.loading} onClick={()=>setAction(next)}>Mark as {next.toLowerCase()}</Button>:null}{o?<><Button slot="secondary-actions" href={'shopify:admin/orders/'+shortId(o.id)}>View Shopify order</Button><Button slot="secondary-actions" onClick={()=>setAction('export')} disabled={res.loading||f.review}>Export</Button><Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button></>:null}<ErrorBanner error={res.error||task.error}/>{res.loading&&!o?<Loading/>:o?<><s-stack direction="inline" gap="small" alignItems="center"><Status value={status}/><Status value={financialLabel(o)}/><Status value={humanStatus(o.displayFulfillmentStatus)}/><s-text color="subdued">{formatDate(o.createdAt)}</s-text></s-stack>{f.review?<s-banner tone="warning">This order requires payment or classification review. Open the actual Shopify order before processing it.</s-banner>:null}<s-section heading="Products" padding="none"><s-table><s-table-header-row><s-table-header listSlot="primary">Product</s-table-header><s-table-header format="currency">Price</s-table-header><s-table-header format="numeric">Quantity</s-table-header><s-table-header format="currency">Total</s-table-header></s-table-header-row><s-table-body>{o.lineItems.nodes.map(l=><s-table-row key={l.id}><s-table-cell><s-stack direction="inline" alignItems="center" gap="base"><s-thumbnail size="small" src={l.variant?.image?.url||l.variant?.product?.featuredImage?.url} alt={l.title}/><s-stack gap="none">{l.product?<s-link href={(l.product.tags?.includes(v.PRODUCT_TAG)?'/products/':'shopify:admin/products/')+shortId(l.product.id)}>{l.title}</s-link>:<s-text>{l.title}</s-text>}<s-text color="subdued">{[l.variantTitle,l.sku].filter(Boolean).join(' · ')}</s-text>{l.sellingPlan?<s-text color="subdued">{l.sellingPlan.name}</s-text>:null}</s-stack></s-stack></s-table-cell><s-table-cell>{money(l.originalUnitPriceSet)}</s-table-cell><s-table-cell>{l.currentQuantity??l.quantity}</s-table-cell><s-table-cell>{money(l.discountedTotalSet)}</s-table-cell></s-table-row>)}</s-table-body></s-table></s-section><s-section heading="Payment"><s-link slot="secondary-actions" href={'shopify:admin/orders/'+shortId(o.id)}>Manage payment in Shopify</s-link><s-stack gap="small"><Row label="Order total">{format(f.total,f.currency)}</Row><Row label="Net payment received">{format(f.received,f.currency)}</Row>{f.required!==null?<Row label="Estimated line-item advance">{format(f.required,f.currency)}</Row>:null}<s-divider/><Row label="Outstanding balance">{format(f.outstanding,f.currency)}</Row>{o.paymentTerms?.paymentSchedules?.nodes?.filter(s=>!s.completedAt&&s.dueAt).map((s,i)=><Row key={i} label="Balance due">{formatDate(s.dueAt)}</Row>)}</s-stack></s-section><s-section heading="Customer progress"><Button slot="secondary-actions" disabled={res.loading||f.review||f.mixed||o.test||!!o.cancelledAt} busy={task.busy} onClick={publishProgress}>Publish update</Button><s-text color="subdued">{o.customerProgress?'A merchant progress update is recorded for this order.':'No customer progress update published yet.'} Enable the customer-account block in Shopify to show it. Publishing does not send a message or change payments.</s-text></s-section><OrderOperations order={o} reload={res.reload} busy={res.loading}/><s-section heading="Preorder timeline"><s-link slot="secondary-actions" href={'shopify:admin/orders/'+shortId(o.id)}>View Shopify activity</s-link><s-stack gap="base">{[...(v.orderConfig(o).events||[])].reverse().map((e,i)=><s-box key={i}><s-text>Marked as {e.to.toLowerCase()}</s-text><s-text color="subdued">{formatDate(e.at)}</s-text><s-divider/></s-box>)}<s-text>Order placed through Shopify checkout</s-text><s-text color="subdued">{formatDate(o.createdAt)}</s-text></s-stack></s-section><s-box slot="aside"><s-stack gap="base"><s-section heading="Customer"><s-stack gap="base">{o.customer?<s-link href={'shopify:admin/customers/'+shortId(o.customer.id)}>{o.customer.displayName}</s-link>:<s-text>Guest</s-text>}<s-stack gap="small"><s-heading>Contact information</s-heading>{o.email?<s-text>{o.email}</s-text>:null}{o.phone?<s-text>{o.phone}</s-text>:null}</s-stack><s-divider/><Address title="Shipping address" a={o.shippingAddress}/><s-divider/><Address title="Billing address" a={o.billingAddress}/></s-stack></s-section><s-section heading="Preorder information"><s-stack gap="small"><Row label="Operational status">{status}</Row><Row label="Payment status">{financialLabel(o)}</Row><Row label="Fulfillment status">{humanStatus(o.displayFulfillmentStatus)}</Row><Row label="Advance verification">{f.verified?'Verified':f.review?'Review required':'Pending'}</Row></s-stack></s-section><s-section heading="Notes"><s-text>{o.note||'No notes'}</s-text><s-divider/><s-heading>Tags</s-heading><s-stack direction="inline" gap="small">{(o.tags||[]).map(tag=><s-badge key={tag}>{tag}</s-badge>)}</s-stack><s-link href={'shopify:admin/orders/'+shortId(o.id)}>Edit in Shopify</s-link></s-section><s-section heading="Export"><Status value={v.exportStatus(o)}/><s-paragraph>Export is independent of order status.</s-paragraph></s-section></s-stack></s-box></>:<Empty title="Order unavailable"/>}{action?<ConfirmDialog title={action==='export'?'Export order':'Update order status'} description={action==='export'?'Send this order to the configured Google Sheets workflow.':'Mark '+o.name+' as '+action.toLowerCase()+'. This does not create a fulfillment or charge the customer.'} onClose={()=>setAction(null)} onConfirm={done} confirmLabel={action==='export'?'Export':'Update status'}/>:null}</s-page>;
+ const res=useReadList(()=>v.getOrder('gid://shopify/Order/'+id),'store-order:'+id),order=res.data;
+ const [action,setAction]=useState(null),task=useTask();
+ const financials=order&&v.financials(order),status=order&&v.orderStatus(order);
+ const next=order&&v.transitionAllowed(order,nextStage[status])?nextStage[status]:null;
+ const shopifyOrder=order&&'shopify:admin/orders/'+shortId(order.id);
+ const done=async()=>{
+  if(action==='export')await v.queueExport(order.id);
+  else await v.setOrderStatus(order.id,action);
+  setAction(null);
+  res.reload();
+  toast(action==='export'?'Export queued':'Status updated');
+ };
+ const publishProgress=()=>task.run(async()=>{
+  await v.publishCustomerProgress(order.id);
+  res.reload();
+  toast('Customer progress updated');
+ });
+ const history=order?[...(v.orderConfig(order).events||[])].reverse():[];
+ return <s-page heading={order?.name||'Preorder'} inlineSize="base">
+  <s-link slot="breadcrumb-actions" href="/">Preorders</s-link>
+  {next?<Button slot="primary-action" primary disabled={res.loading} onClick={()=>setAction(next)}>Mark as {next.toLowerCase()}</Button>:null}
+  {order?<ResourceMenu slot="secondary-actions" id="preorder-actions" items={[
+   {label:'Export preorder',onClick:()=>setAction('export'),disabled:res.loading||financials.review},
+   {label:'Refresh order',onClick:res.reload,disabled:res.loading},
+   {label:'View original in Shopify',href:shopifyOrder}
+  ]}/>:null}
+  <ErrorBanner error={res.error||task.error}/>
+  {res.loading&&!order?<Loading/>:order?<s-stack gap="base">
+   <s-stack direction="inline" gap="small" alignItems="center">
+    <Status value={status}/><Status value={financialLabel(order)}/><Status value={humanStatus(order.displayFulfillmentStatus)}/>
+    <s-text color="subdued">{formatDate(order.createdAt)}</s-text>
+   </s-stack>
+   {financials.review?<s-banner tone="warning">Review payment or order classification before processing this preorder.</s-banner>:null}
+   <s-section heading="Products" padding="none">
+    <s-table>
+     <s-table-header-row><s-table-header listSlot="primary">Product</s-table-header><s-table-header format="currency">Price</s-table-header><s-table-header format="numeric">Quantity</s-table-header><s-table-header format="currency">Total</s-table-header></s-table-header-row>
+     <s-table-body>{order.lineItems.nodes.map(line=><s-table-row key={line.id}>
+      <s-table-cell><s-stack direction="inline" alignItems="center" gap="base">
+       <s-thumbnail size="small" src={line.variant?.image?.url||line.variant?.product?.featuredImage?.url} alt={line.title}/>
+       <s-stack gap="small-200">
+        {line.product?<s-link href={(line.product.tags?.includes(v.PRODUCT_TAG)?'/products/':'shopify:admin/products/')+shortId(line.product.id)}>{line.title}</s-link>:<s-text>{line.title}</s-text>}
+        {line.variantTitle||line.sku?<s-text color="subdued">{[line.variantTitle,line.sku].filter(Boolean).join(' · ')}</s-text>:null}
+        {line.sellingPlan?<s-text color="subdued">{line.sellingPlan.name}</s-text>:null}
+       </s-stack>
+      </s-stack></s-table-cell>
+      <s-table-cell>{money(line.originalUnitPriceSet)}</s-table-cell><s-table-cell>{line.currentQuantity??line.quantity}</s-table-cell>
+      <s-table-cell>{money(line.discountedTotalSet)}</s-table-cell>
+     </s-table-row>)}</s-table-body>
+    </s-table>
+   </s-section>
+   <s-section heading="Payment">
+    <s-stack gap="base">
+     <Row label="Order total">{format(financials.total,financials.currency)}</Row>
+     <Row label="Net payment received">{format(financials.received,financials.currency)}</Row>
+     {financials.required!==null?<Row label="Estimated line-item advance">{format(financials.required,financials.currency)}</Row>:null}
+     <s-divider/>
+     <Row label="Outstanding balance">{format(financials.outstanding,financials.currency)}</Row>
+     {order.paymentTerms?.paymentSchedules?.nodes?.filter(schedule=>!schedule.completedAt&&schedule.dueAt).map((schedule,index)=><Row key={index} label="Balance due">{formatDate(schedule.dueAt)}</Row>)}
+     <s-link href={shopifyOrder}>Manage payment in Shopify</s-link>
+    </s-stack>
+   </s-section>
+   <OrderOperations order={order} reload={res.reload} busy={res.loading}/>
+   <s-section heading="Customer progress">
+    <Button slot="secondary-actions" disabled={res.loading||financials.review||financials.mixed||order.test||!!order.cancelledAt} busy={task.busy} onClick={publishProgress}>Publish update</Button>
+    <s-text color="subdued">{order.customerProgress?'A progress update is recorded for this order.':'No progress update published yet.'} Customers see published updates when the preorder block is enabled in their account.</s-text>
+   </s-section>
+   <s-section heading="Timeline">
+    <s-stack gap="base">
+     {history.map((event,index)=><s-stack key={index} gap="base">
+      <s-grid gridTemplateColumns="auto minmax(0, 1fr)" gap="base">
+       <s-icon type="clock"/>
+       <s-stack gap="small-200"><s-text>Marked as {event.to.toLowerCase()}</s-text><s-text color="subdued">{formatDate(event.at)}</s-text></s-stack>
+      </s-grid>
+      <s-divider/>
+     </s-stack>)}
+     <s-grid gridTemplateColumns="auto minmax(0, 1fr)" gap="base">
+      <s-icon type="order"/>
+      <s-stack gap="small-200"><s-text>Order placed through Shopify checkout</s-text><s-text color="subdued">{formatDate(order.createdAt)}</s-text></s-stack>
+     </s-grid>
+    </s-stack>
+   </s-section>
+  </s-stack>:<Empty title="Order unavailable"/>}
+  {order?<s-box slot="aside"><s-stack gap="base">
+   <s-section heading="Customer">
+    <s-stack gap="base">
+     {order.customer?<s-link href={'shopify:admin/customers/'+shortId(order.customer.id)}>{order.customer.displayName}</s-link>:<s-text>Guest</s-text>}
+     {order.email||order.phone?<s-stack gap="small"><s-text type="strong">Contact information</s-text>{order.email?<s-text>{order.email}</s-text>:null}{order.phone?<s-text>{order.phone}</s-text>:null}</s-stack>:null}
+     <s-divider/><Address title="Shipping address" address={order.shippingAddress}/>
+     <s-divider/><Address title="Billing address" address={order.billingAddress}/>
+    </s-stack>
+   </s-section>
+   <s-section heading="Preorder processing">
+    <s-stack gap="small">
+     <Row label="Advance verification">{financials.verified?'Verified':financials.review?'Review required':'Pending'}</Row>
+     <Row label="Export">{v.exportStatus(order)}</Row>
+    </s-stack>
+   </s-section>
+   <s-section heading="Notes and tags">
+    <s-stack gap="base"><s-text>{order.note||'No notes'}</s-text>
+     {order.tags?.length?<><s-divider/><s-stack direction="inline" gap="small">{order.tags.map(tag=><s-badge key={tag}>{tag}</s-badge>)}</s-stack></>:null}
+    </s-stack>
+   </s-section>
+  </s-stack></s-box>:null}
+  {action?<ConfirmDialog title={action==='export'?'Export order':'Update order status'}
+   description={action==='export'?'Send this order to the configured Google Sheets workflow.':'Mark '+order.name+' as '+action.toLowerCase()+'. Handle fulfillment and payments separately.'}
+   onClose={()=>setAction(null)} onConfirm={done} confirmLabel={action==='export'?'Export':'Update status'}/>:null}
+ </s-page>;
 }
