@@ -20,3 +20,9 @@ scopes = "read_products,write_products,read_inventory,read_customers,read_orders
 [auth]
 redirect_urls = ["https://shopify.dev/apps/app-home/api/auth"]
 
+
+[order.metafields.app.preorder_progress]
+name = "Preorder progress"
+description = "Customer-safe last merchant progress update; no payment data or internal notes"
+type = "json"
+access.customer_account = "read"

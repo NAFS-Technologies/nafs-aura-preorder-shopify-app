@@ -76,6 +76,8 @@ export function toggleSelected(ids,id){
  return ids.includes(id)?ids.filter(x=>x!==id):ids.length<BULK_LIMIT?[...ids,id]:ids;
 }
 export function campaignScheduleState(cfg,day){
+ if(cfg?.closingAt)return 'Closing';
+ if(cfg?.closedAt)return 'Closed';
  if(!cfg?.opens||!cfg?.closes)return 'Not configured';
  if(!day)return 'Checking';
  return day<cfg.opens?'Scheduled':day>cfg.closes?'Closed':'Open';
