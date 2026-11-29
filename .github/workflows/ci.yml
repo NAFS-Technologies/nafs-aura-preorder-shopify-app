@@ -1,13 +1,27 @@
 name: Preorder checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: preorder-checks-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  unit:
+  checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
-      - run: npm test
+      - name: Run Node regression suite
+        run: npm test
+      - name: Install syntax checker in isolated directory
+        run: npm install --prefix "$RUNNER_TEMP/preorder-checks" --no-package-lock --no-audit --no-fund --ignore-scripts typescript@5.9.3
+      - name: Validate JS and JSX source syntax
+        run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" node scripts/check-syntax.cjs
