@@ -30,20 +30,15 @@ export function useTask(){
 }
 export const toast=message=>{try{shopify.toast?.show?.(message);}catch{}};
 export function submitForm(e,task,fn){e?.preventDefault?.();const p=task.run(fn,{propagate:true});e?.waitUntil?.(p);return p;}
-export function useResource(load,key){
- const [snapshot,setSnapshot]=useState({key:null,data:null,loading:true,error:''}),[revision,setRevision]=useState(0);
- const activeKey=String(key)+'|'+revision;
- useEffect(()=>{let alive=true;const endLoading=hostLoading.begin();setSnapshot({key:activeKey,data:null,loading:true,error:''});Promise.resolve().then(load).then(data=>{if(alive)setSnapshot({key:activeKey,data,loading:false,error:''});}).catch(e=>{if(alive)setSnapshot({key:activeKey,data:null,loading:false,error:e?.message||'Unable to load this resource.'});}).finally(endLoading);return()=>{alive=false;endLoading();};},[activeKey]);
- const state=snapshot.key===activeKey?snapshot:{data:null,loading:true,error:''};
- return {...state,reload:()=>setRevision(x=>x+1),setData:data=>setSnapshot({key:activeKey,data,loading:false,error:''})};
-}
+// Keep same-resource content mounted during refresh; isolate detail caches by type and ID.
+export function useResource(load,key){return useReadList(load,'detail:'+key);}
 export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDescription,emptyAction,footer,error=false,label='Records'}){
  const headers=columns.map((c,i)=>typeof c==='string'?{label:c,listSlot:i===0?'primary':i===1?'secondary':'labeled'}:c);
  const cold=busy&&!rows.length;
  return <s-section padding="none" accessibilityLabel={label}><s-box minBlockSize="200px"><s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextpage={pagination?.next} onPreviouspage={pagination?.previous}>
  {filters?<s-box slot="filters">{filters}</s-box>:null}
  <s-table-header-row>{headers.map((h,i)=><s-table-header key={i} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row><s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{r.cells.map((v,j)=><s-table-cell key={j}>{v}</s-table-cell>)}</s-table-row>)}</s-table-body>
- </s-table>{cold?<s-box padding="large"><s-stack gap="small" alignItems="center"><s-spinner accessibilityLabel={'Loading '+label.toLowerCase()}/></s-stack></s-box>:!rows.length&&!error?<Empty title={empty||'No results'} description={emptyDescription}>{emptyAction}</Empty>:null}</s-box>
+ </s-table>{!cold&&!rows.length&&!error?<Empty title={empty||'No results'} description={emptyDescription}>{emptyAction}</Empty>:null}</s-box>
  {footer?<><s-divider/><s-box padding="small">{footer}</s-box></>:null}</s-section>;
 }
 export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emptyAction,resetKey='',nextPage,footer,error,label}){

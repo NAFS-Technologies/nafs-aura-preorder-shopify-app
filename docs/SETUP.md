@@ -10,3 +10,11 @@
 8. Enable the storefront only after all checks pass. Eligible gateways: Shopify Payments, PayPal Express, Adyen on Shopify and eligible Stripe integrations. Local payment methods are not supported for native preorders. Do not enable with an incompatible gateway.
 
 No migration, compatibility routes or automatic deletion of Shopify records.
+
+## Native admin acceptance
+
+- Create products and campaigns through the app's dedicated creation pages, then complete standard Shopify content in its native editor. Verify that only app-owned resources enter these lists.
+- Verify native back navigation, field reset, asynchronous save, filter chips, sorting, payment and fulfillment badges, and mobile table layouts in a development store. Test refresh while records are already visible. Verify app permissions and protected customer data.
+- Analytics reads every page for the applied UTC date range (maximum 366 days; bounded interactive cursor walk). A failed or oversized report is an error, not a partial total. Compare the result to tagged Shopify orders and validate currency separation.
+- The new Settings pages link to actual Shopify surfaces; they do not install or enable workflows, activate payment providers, or verify gateway health. Local payment methods and a 24-hour unpaid deadline remain production blockers until a compatible, tested checkout and automation solution exists.
+- Built for Shopify is a design/performance target, not a certification claim. Run the Shopify CLI build and development-store UI acceptance before deployment.

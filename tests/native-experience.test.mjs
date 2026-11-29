@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {reportWindow,recentWindow,orderQuery,productSort,collectReport,summarizeReport,plainDescription,toggleSelected,campaignScheduleState} from '../shared/models/native-report.mjs';
+import {listOrders,ORDER_TAG} from '../shared/models/store-v2.mjs';
+test('date windows include entire final UTC day and adjacent equal comparison',()=>{
+ const w=reportWindow('2026-11-01','2026-11-30');
+ assert.equal(w.end,'2026-12-01T00:00:00.000Z');assert.deepEqual(w.previous,{from:'2026-10-02',to:'2026-10-31'});
+ assert.throws(()=>reportWindow('2026-02-30','2026-03-01'));assert.throws(()=>reportWindow('2026-11-02','2026-11-01'));
+ assert.deepEqual(recentWindow(Date.parse('2026-11-30T01:00:00Z')),{from:'2026-11-01',to:'2026-11-30'});
+});
+test('order filters and sort are validated and preserve the dedicated preorder tag',async()=>{
+ const p=orderQuery(ORDER_TAG,{from:'2026-11-01',to:'2026-11-30',payment:'partially_paid',sort:'CURRENT_TOTAL_PRICE',reverse:false});
+ assert.match(p.q,/tag:aura-preorder-order-v2/);assert.match(p.q,/financial_status:partially_paid/);assert.match(p.q,/created_at:<'2026-12-01/);
+ assert.throws(()=>orderQuery(ORDER_TAG,{payment:'invalid'}));assert.throws(()=>productSort('invalid'));
+ let variables;
+ await listOrders('cursor',async(q,v)=>{variables=v;assert.match(q,/sortKey:\$sort/);return {orders:{nodes:[],pageInfo:{hasNextPage:false}}};},{payment:'paid',sort:'ORDER_NUMBER'});
+ assert.equal(variables.after,'cursor');assert.equal(variables.sort,'ORDER_NUMBER');
+});
+test('report walks every page, deduplicates, and refuses partial data',async()=>{
+ const all=await collectReport(async cursor=>cursor?{nodes:[{id:'a'},{id:'b'}],pageInfo:{hasNextPage:false}}:{nodes:[{id:'a'}],pageInfo:{hasNextPage:true,endCursor:'next'}});
+ assert.deepEqual(all.map(x=>x.id),['a','b']);
+ await assert.rejects(()=>collectReport(async()=>({nodes:[],pageInfo:{hasNextPage:true,endCursor:'same'}})),/repeated/);
+ await assert.rejects(()=>collectReport(async()=>({nodes:[],pageInfo:{hasNextPage:true,endCursor:'next'}}),{limit:1}),/shorter/);
+});
+test('analytics separates currencies and excludes test, cancelled and review orders',()=>{
+ const w=reportWindow('2026-11-01','2026-11-30'),order={createdAt:'2026-11-30T23:59:59Z'},f={total:100,received:40,outstanding:60,verified:true};
+ const rows=[{...order,id:'a',f:{...f,currency:'BDT'}},{...order,id:'b',f:{...f,currency:'USD'}},{...order,test:true},{...order,cancelledAt:'x'},{...order,f:{review:true}},{...order,createdAt:'2026-12-01T00:00:00Z'}];
+ const report=summarizeReport(rows,o=>o.f,()=> 'Confirmed',w);
+ assert.equal(report.count,2);assert.equal(report.verified,2);assert.equal(report.totals.BDT.sales,100);assert.equal(report.totals.USD.sales,100);assert.deepEqual(report.excluded,{test:1,cancelled:1,review:1});
+});
+test('plain creation descriptions cannot inject HTML',()=>assert.equal(plainDescription('<script>\n&'),'<p>&lt;script&gt;<br>&amp;</p>'));
+test('native creation, settings and analytics routes are wired',()=>{
+ const src=p=>readFileSync(new URL('../extensions/app-home/src/'+p,import.meta.url),'utf8');
+ const home=src('AppHome.jsx'),catalog=src('pages/StoreCatalog.jsx'),settings=src('pages/StoreSettings.jsx');
+ for(const path of ['/products/new','/campaigns/new','/settings/order-processing','/settings/notifications','/settings/storefront','/settings/automations'])assert.ok(home.includes('path="'+path+'"'),path);
+ assert.doesNotMatch(catalog,/function CreateDialog/);assert.match(catalog,/<s-form/);assert.match(settings,/collectReport/);assert.doesNotMatch(settings,/Load more/);
+});
+
+test('bulk selection cannot exceed the mutation limit and campaign status uses the supplied shop day',()=>{const ids=Array.from({length:100},(_,i)=>String(i));assert.equal(toggleSelected(ids,'100').length,100);assert.equal(toggleSelected(ids,'0').length,99);assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},'2026-11-29'),'Open');assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},'2026-12-01'),'Closed');assert.equal(campaignScheduleState({opens:'2026-11-29',closes:'2026-11-30'},null),'Checking');});
