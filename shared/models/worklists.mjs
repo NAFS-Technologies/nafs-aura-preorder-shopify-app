@@ -1,15 +1,25 @@
 import {admin} from './shopify.mjs';
 import {readPrivate,privateWrite,atomicWrite} from './storage.mjs';
-import {PAYMENT_FILTERS} from './native-report.mjs';
+import {PAYMENT_FILTERS,FULFILLMENT_FILTERS,RECORD_STATUS_FILTERS,reportWindow} from './native-report.mjs';
 import {ORDER_VIEWS} from './operations.mjs';
 const key='saved_order_views_v1';
 const EXPORTS=['All','Not exported','Queued','Exported','Update required'];
-const SORTS=['newest','oldest','total'];
+const SORTS=['newest','oldest','total','number'];
 export function normalizeView(input={}){
- return {query:String(input.query||'').trim().slice(0,120),status:ORDER_VIEWS.includes(input.status)?input.status:'All',payment:PAYMENT_FILTERS.includes(input.payment)?input.payment:'',exported:EXPORTS.includes(input.exported)?input.exported:'All',sort:SORTS.includes(input.sort)?input.sort:'newest'};
+ let from='',to='';
+ if(input.from||input.to){try{({from,to}=reportWindow(input.from,input.to));}catch{}}
+ return {
+  query:String(input.query||'').trim().slice(0,120),
+  status:ORDER_VIEWS.includes(input.status)?input.status:'All',
+  payment:PAYMENT_FILTERS.includes(input.payment)?input.payment:'',
+  fulfillment:FULFILLMENT_FILTERS.includes(input.fulfillment)?input.fulfillment:'',
+  recordStatus:RECORD_STATUS_FILTERS.includes(input.recordStatus)?input.recordStatus:'',
+  exported:EXPORTS.includes(input.exported)?input.exported:'All',
+  sort:SORTS.includes(input.sort)?input.sort:'newest',from,to
+ };
 }
 export function orderViewHref(input={}){
- const v=normalizeView(input),pairs=Object.entries(v).filter(([k,val])=>val!==normalizeView()[k]);
+ const defaults=normalizeView(),v=normalizeView(input),pairs=Object.entries(v).filter(([k,val])=>val!==defaults[k]);
  return '/'+(pairs.length?'?'+pairs.map(([k,val])=>encodeURIComponent(k)+'='+encodeURIComponent(val)).join('&'):'');
 }
 function parseViews(field){const value=field.value;if(!value)return [];if(value.version!==1||!Array.isArray(value.views))throw Error('Invalid saved views.');return value.views;}

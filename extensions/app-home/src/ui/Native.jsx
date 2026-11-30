@@ -5,7 +5,7 @@ import {subscribeAdminWrites} from '../../../../shared/models/shopify.mjs';
 const readCache=createReadCache();
 const hostLoading=createLoadingController(value=>shopify.loading?.(value));
 subscribeAdminWrites(()=>readCache.invalidate());
-export const cachedRead=(key,load,options)=>readCache.read(key,load,options);
+export const cachedRead=(key,load,options={})=>readCache.read(key,load,options);
 export const refreshReads=()=>readCache.invalidate();
 export {formatDate};
 export const Field=({label,value,onChange,details,required=false,name,disabled=false})=><s-text-field label={label} name={name||label} value={String(value??'')} details={details} required={required} disabled={disabled} onInput={e=>onChange(e.currentTarget.value)}/>;
@@ -15,17 +15,19 @@ export const EmailField=({label,value,onChange,required=false,name,error})=><s-e
 export const Area=({label,value,onChange,details,required=false,name})=><s-text-area label={label} name={name||label} value={String(value??'')} details={details} required={required} onInput={e=>onChange(e.currentTarget.value)}/>;
 export const Select=({label,value,onChange,options,name,details,compact=false,disabled=false})=><s-select label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} name={name||label} value={value} details={details} disabled={disabled} onChange={e=>onChange(e.currentTarget.value)}>{options.map(o=>{const x=typeof o==='string'?{value:o,label:o}:o;return <s-option key={x.value} value={x.value} selected={value===x.value}>{x.label}</s-option>;})}</s-select>;
 export const Choice=({label,value,onChange,options,name,details,disabled=false})=><s-choice-list label={label} name={name||label} details={details} values={[value]} disabled={disabled} onChange={e=>{const v=e.currentTarget.values?.[0];if(v!==undefined)onChange(v);}}>{options.map(x=><s-choice key={x.value} value={x.value}>{x.label}{x.details?<s-text slot="details" color="subdued">{x.details}</s-text>:null}</s-choice>)}</s-choice-list>;
+/** @param {{children: import('preact').ComponentChildren, columns?: string, breakpoint?: number, gap?: import('preact').JSX.IntrinsicElements['s-grid']['gap']}} props */
 export const ResponsiveGrid=({children,columns='1fr auto',breakpoint=560,gap='base'})=><s-query-container><s-grid gridTemplateColumns={'@container (inline-size > '+breakpoint+'px) '+columns+', 1fr'} gap={gap}>{children}</s-grid></s-query-container>;
-export const Check=({label,checked,onChange,details,name,compact=false,indeterminate=false,disabled=false})=><s-checkbox label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} indeterminate={indeterminate} disabled={disabled} name={name||label} checked={checked} details={details} onChange={e=>onChange(e.currentTarget.checked)}/>;
+export const Check=({label,checked,onChange,details='',name='',compact=false,indeterminate=false,disabled=false})=><s-checkbox label={label} labelAccessibilityVisibility={compact?'exclusive':'visible'} indeterminate={indeterminate} disabled={disabled} name={name||label} checked={checked} details={details} onChange={e=>onChange(e.currentTarget.checked)}/>;
+/** @param {import('preact').JSX.IntrinsicElements['s-button'] & {primary?: boolean, busy?: boolean}} props */
 export const Button=({children,primary=false,busy=false,disabled=false,slot,href,onClick,tone,variant,type='button',commandFor,command,icon,accessibilityLabel})=><s-button icon={icon} accessibilityLabel={accessibilityLabel} type={type} slot={slot} href={href} variant={variant||(primary?'primary':'secondary')} tone={tone} loading={busy} disabled={busy||disabled} onClick={onClick} commandFor={commandFor} command={command}>{children}</s-button>;
-export const Badge=({status})=><s-badge tone={['Open','Confirmed','Completed','Synced','Exported','Received','Connected','Ready for manual handoff'].includes(status)?'success':['Awaiting review','Awaiting deposit','Payment review','Expiry review','Review required','Scheduled','Pending','Cancelled request','Needs setup','Cancellation requested','Partially received','Needs attention'].includes(status)?'attention':'neutral'}>{status}</s-badge>;
+export const Badge=({status})=><s-badge tone={['Open','Confirmed','Completed','Synced','Exported','Received','Connected','Ready for manual handoff'].includes(status)?'success':['Awaiting review','Awaiting deposit','Payment review','Expiry review','Review required','Scheduled','Pending','Cancelled request','Needs setup','Cancellation requested','Partially received','Needs attention'].includes(status)?'warning':'neutral'}>{status}</s-badge>;
 export const Row=({label,children})=><s-stack direction="inline" justifyContent="space-between" gap="base"><s-text color="subdued">{label}</s-text><s-text>{children}</s-text></s-stack>;
 export const ErrorBanner=({error})=>error?<s-banner tone="critical">{error}</s-banner>:null;
 export const Empty=({title,description,children})=><s-box padding="large"><s-grid gap="base" justifyItems="center"><s-heading>{title}</s-heading>{description?<s-paragraph color="subdued">{description}</s-paragraph>:null}{children}</s-grid></s-box>;
 export const Loading=({label="Loading details"})=> <s-section><s-box minBlockSize="160px" padding="large"><s-stack gap="base" alignItems="center" justifyContent="center"><s-spinner accessibilityLabel={label}/><s-text color="subdued">{label}…</s-text></s-stack></s-box></s-section>;
 export function useTask(){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');const lock=useRef(false);
- const run=async(fn,{propagate=false}={})=>{if(lock.current){if(propagate)throw Error('Another operation is in progress.');return false;}lock.current=true;setBusy(true);setError('');const endLoading=hostLoading.begin();try{await fn();return true;}catch(e){setError(e?.message||'Shopify could not complete this action. Refresh before retrying.');if(propagate)throw e;return false;}finally{endLoading();lock.current=false;setBusy(false);}};
+ const run=async(fn,{propagate=false}={})=>{if(lock.current){if(propagate)throw Error('Another operation is in progress.');return false;}lock.current=true;setBusy(true);setError('');const endLoading=hostLoading.begin();try{await fn();return true;}catch(e){setError(e instanceof Error?e.message:'Shopify could not complete this action. Refresh before retrying.');if(propagate)throw e;return false;}finally{endLoading();lock.current=false;setBusy(false);}};
  return {busy,error,run,setError};
 }
 export const toast=message=>{try{shopify.toast?.show?.(message);}catch{}};
@@ -40,7 +42,7 @@ export function Table({columns,rows,filters,busy=false,pagination,empty,emptyDes
  const cold=busy&&!rows.length;
  const showTable=rows.length>0||cold||!!pagination;
  return <s-section padding="none" accessibilityLabel={label} heading={heading}>
- {showTable||filters?<s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextpage={pagination?.next} onPreviouspage={pagination?.previous}>
+ {showTable||filters?<s-table loading={cold} paginate={!!pagination} hasNextPage={!!pagination?.hasNext&&!busy} hasPreviousPage={!!pagination?.hasPrevious&&!busy} onNextPage={pagination?.next} onPreviousPage={pagination?.previous}>
   {filters?<s-box slot="filters" padding="base">{filters}</s-box>:null}
   {showTable?<s-table-header-row>{headers.map(h=><s-table-header key={h.index} listSlot={h.listSlot||'labeled'} format={h.format||'base'}>{h.content??h.label}</s-table-header>)}</s-table-header-row>:null}
   {showTable?<s-table-body>{rows.map((r,i)=><s-table-row key={r.key||i} clickDelegate={r.linkId}>{headers.map(h=><s-table-cell key={h.index}>{r.cells[h.index]}</s-table-cell>)}</s-table-row>)}</s-table-body>:null}
@@ -55,10 +57,11 @@ export function LocalTable({columns,rows,filters,busy,empty,emptyDescription,emp
  const next=async()=>{if(p.hasNext){go(p.index+1);return;}if(nextPage?.hasNext&&!busy){const added=await nextPage.load();if(added&&p.rows.length>=25)go(p.index+1);}};
  return <Table columns={columns} hiddenColumns={hiddenColumns} rows={p.rows} filters={filters} busy={busy} error={error} label={label} heading={heading} empty={empty} emptyDescription={emptyDescription} emptyAction={emptyAction} footer={footer} pagination={rows.length>25||nextPage?.hasNext?{hasNext:p.hasNext||nextPage?.hasNext,hasPrevious:p.hasPrevious,next,previous:()=>go(p.index-1)}:null}/>;
 }
-export function NavRows({items}){
+export function NavRows({items,currentHref=''}){
  return <s-stack gap="none">{items.map(({key,href,title,description,icon,detail},index)=><s-box key={key||title}>
   {index>0?<s-divider/>:null}
-  <s-clickable href={href} padding="base">
+  <s-clickable href={href} padding="base" background={currentHref===href?'subdued':undefined}
+   accessibilityLabel={currentHref===href?title+', current page':title}>
    <s-grid gridTemplateColumns={icon?'auto minmax(0, 1fr) auto':'minmax(0, 1fr) auto'} gap="base" alignItems="center">
     {icon?<s-icon type={icon} tone="neutral"/>:null}
     <s-stack gap="small-200"><s-text type="strong">{title}</s-text>{description?<s-text color="subdued">{description}</s-text>:null}</s-stack>
@@ -101,9 +104,9 @@ export function SelectionActions({count,onClear,children}){
   <s-text type="strong">{count} selected</s-text>{children}<Button variant="tertiary" onClick={onClear}>Clear selection</Button>
  </s-stack></s-box>;
 }
-export function Metric({label,value,detail}){
+export function Metric({label,value,detail,href=''}){
  return <s-section accessibilityLabel={label}><s-stack gap="small">
-  <s-text type="strong">{label}</s-text>
+  {href?<s-link href={href}>{label}</s-link>:<s-text type="strong">{label}</s-text>}
   <s-heading fontSize="large-300" accessibilityRole="presentation">{value}</s-heading>
   {detail?<s-text color="subdued">{detail}</s-text>:null}
  </s-stack></s-section>;

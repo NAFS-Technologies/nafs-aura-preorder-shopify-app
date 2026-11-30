@@ -1,3 +1,4 @@
+import {t} from '../ui/i18n.mjs';
 import {useEffect,useRef,useState} from 'preact/hooks';
 import {format,toMinor} from '../../../../shared/models/shopify.mjs';
 import {
@@ -53,7 +54,7 @@ function VariantEditor({snapshot,variant,commit,dismiss,locked,task}){
   disabled={locked||(!deleting&&(!priceReady||(!variant&&!choiceReady)||variant&&equal(fields,original)))}
   secondary={canDelete&&!deleting?<Button slot="secondary-actions" variant="tertiary" tone="critical" disabled={locked}
    onClick={()=>{task.setError('');setDeleting(true);}}>Delete variant</Button>:null}>
-  {deleting?<s-paragraph>Delete {variantName(variant)} from this product. The other variants remain available.</s-paragraph>:
+  {deleting?<s-paragraph>Delete {variantName(variant)}{t('variants.productOtherVariants')}</s-paragraph>:
   <>
    {variant?<s-text type="strong">{variantName(variant)}</s-text>:null}
    {snapshot.options.length?<s-stack gap="base">
@@ -113,7 +114,7 @@ function OptionEditor({snapshot,option,commit,dismiss,locked,task}){
   onSave={save} onClose={dismiss} disabled={locked||(!deleting&&!dirty)} busy={task.busy} error={task.error}
   critical={deleting} secondary={option&&!deleting?<Button slot="secondary-actions" variant="tertiary" tone="critical"
    disabled={locked} onClick={()=>{task.setError('');setDeleting(true);}}>Remove option</Button>:null}>
-  {deleting?<s-paragraph>Remove {option.name} from the product. Shopify keeps every existing variant and rejects the change if it would merge variants.</s-paragraph>:<>
+  {deleting?<s-paragraph>Remove {option.name}{t('variants.productShopifyKeeps')}</s-paragraph>:<>
    <Field label="Option name" value={name} disabled={locked} required onChange={setName}/>
    {option?<s-stack gap="base">
     <s-heading>Option values</s-heading>
@@ -126,7 +127,7 @@ function OptionEditor({snapshot,option,commit,dismiss,locked,task}){
     </ResponsiveGrid>)}
    </s-stack>:null}
    <Area label={option?'New option values':'Option values'} value={newValues} onChange={setNewValues}
-    required={!option} details={option?'Enter one value per line.':'Enter one value per line. Existing variants use the first value.'}/>
+    required={!option} details={option?'Enter one value per line.':t('variants.oneValuePerLine')}/>
   </>}
  </EditorDialog>;
 }
@@ -187,7 +188,7 @@ export function ProductVariants({product,disabled=false,onSaved,onBusyChange,ref
   {data?.draft?<Button slot="secondary-actions" disabled={locked||!canAdd} onClick={()=>open('variant')}>Add variant</Button>:null}
   <s-stack gap="base">
    {read.error?<><ErrorBanner error={read.error}/><Button disabled={read.loading} onClick={read.reload}>Retry variants</Button></>:null}
-   {data&&data.draft&&!data.options.length?<s-paragraph color="subdued">Add an option, such as size or color, to create more variants.</s-paragraph>:null}
+   {data&&data.draft&&!data.options.length?<s-paragraph color="subdued">{t('variants.addOptionSuch')}</s-paragraph>:null}
    {data?.options.length?<s-stack gap="base">
     {data.options.map(option=><ResponsiveGrid key={option.id}>
      <s-stack gap="small">

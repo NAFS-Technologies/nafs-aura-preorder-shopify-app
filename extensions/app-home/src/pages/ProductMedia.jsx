@@ -1,3 +1,4 @@
+import {t} from '../ui/i18n.mjs';
 import {useEffect,useRef,useState} from 'preact/hooks';
 import {PRODUCT_MEDIA_FILE_TYPES,addProductMediaFiles,addProductMediaUrl,getProductMedia,moveProductMedia,productMediaJobDone,removeProductMedia,removingRequiredImage,updateProductMediaAlt} from '../../../../shared/models/product-media.mjs';
 import {Button,Empty,ErrorBanner,ResourceMenu,ResponsiveGrid,Select,toast,useReadList,useTask} from '../ui/Native.jsx';
@@ -29,7 +30,7 @@ function MediaDialog({mode,busy,disabled,error,onClose,onSave}){
    </>:null}
    {mode.kind==='url'||mode.kind==='alt'?<s-text-field label="Alt text" value={alt} maxLength={512} disabled={busy}
     details="Describe what the media shows." onInput={event=>setAlt(event.currentTarget.value)}/>:null}
-   {mode.kind==='remove'?<s-paragraph>Remove this item from the product gallery and any of this product’s variants using it. The file stays in Shopify Files.</s-paragraph>:null}
+   {mode.kind==='remove'?<s-paragraph>{t('media.removeItemProduct')}</s-paragraph>:null}
   </s-stack>
   <Button slot="primary-action" primary busy={busy} tone={mode.kind==='remove'?'critical':undefined} disabled={disabled||incomplete} onClick={submit}>{labels[mode.kind]}</Button>
   <Button slot="secondary-actions" disabled={busy} onClick={close}>Cancel</Button>
@@ -89,7 +90,7 @@ export function ProductMedia({product,disabled=false,onSaved,onBusyChange,refres
   const activity=await shopify.intents.invoke({action:'pick',type:'shopify/File',data:{mediaTypes:PRODUCT_MEDIA_FILE_TYPES,multiSelect:true,unselectedFiles:order()}});
   const result=activity?.complete?await activity.complete:activity;
   if(result?.code==='closed')return;
-  if(result?.code!=='ok')throw Error('Shopify did not return a file selection. Try again or add media from a URL.');
+  if(result?.code!=='ok')throw Error(t('media.shopifyDidNot'));
   if(await addProductMediaFiles(product.id,result.data?.ids)){
    gallery.reload();
    onSaved?.();

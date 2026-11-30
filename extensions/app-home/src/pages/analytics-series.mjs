@@ -1,3 +1,5 @@
+import {reportWindow} from '../../../../shared/models/native-report.mjs';
+
 const DAY = 24 * 60 * 60 * 1000;
 const utcStart = date => Date.parse(date + 'T00:00:00Z');
 const dateAt = (start, offset) => new Date(start + offset * DAY).toISOString().slice(0,10);
@@ -30,4 +32,27 @@ export function orderActivity(window, current, previous){
 
 export function activityPreset(days, now = Date.now()){
  return {from:dateAt(now, 1 - days),to:dateAt(now, 0)};
+}
+
+export function reportRange(query = {}, now = Date.now()){
+ const compare = query.compare === 'previous';
+ if(query.from && query.to){
+  try{
+   const {from,to} = reportWindow(query.from,query.to);
+   return {from,to,preset:'custom',compare};
+  }catch{}
+ }
+ const preset = ['7','30','90'].includes(query.period) ? query.period : '30';
+ return {...activityPreset(Number(preset),now),preset,compare};
+}
+
+export function analyticsHref(path, range){
+ const params = new URLSearchParams();
+ if(range.preset === 'custom'){
+  params.set('from',range.from);
+  params.set('to',range.to);
+ }else if(range.preset !== '30')params.set('period',range.preset);
+ if(range.compare)params.set('compare','previous');
+ const query = params.toString();
+ return path + (query ? '?' + query : '');
 }

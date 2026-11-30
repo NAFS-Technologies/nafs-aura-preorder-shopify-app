@@ -20,8 +20,8 @@ export function validateGeneral(values){
 }
 export function paymentLabel(provider){return PAYMENT_PROVIDERS.find(x=>x.value===provider&&provider)?.label||'Not selected';}
 export function setupLabel(s,readiness){
- if(readiness?.ready){return s.approved?{label:'Approved',tone:'success'}:readiness.development?{label:'Development only',tone:'attention'}:{label:'Review required',tone:'attention'};}
- if(readiness?.configured)return {label:'Verification required',tone:'attention'};
- if(readiness)return {label:'Setup required',tone:'attention'};
+ if(readiness?.ready){return s.approved?{label:'Approved',tone:'success'}:readiness.development?{label:'Development only',tone:'warning'}:{label:'Review required',tone:'warning'};}
+ if(readiness?.configured)return {label:'Verification required',tone:'warning'};
+ if(readiness)return {label:'Setup required',tone:'warning'};
  return {label:'Not checked',tone:'neutral'};
 }

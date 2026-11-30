@@ -1,9 +1,67 @@
 import {render} from 'preact';
-import {LocationProvider,ErrorBoundary,Router,Route} from 'preact-iso';
+import {useLayoutEffect} from 'preact/hooks';
+import {LocationProvider,ErrorBoundary,useLocation} from 'preact-iso';
 import {OverviewV2,ProcurementV2} from './pages/StoreOperations.jsx';
+import {PurchasesV2,NewPurchaseV2,PurchaseV2} from './pages/StorePurchases.jsx';
 import {OrdersV2,OrderV2} from './pages/StoreOrders.jsx';
 import {ProductsV2,ProductV2,CampaignsV2,CampaignV2,NewProductV2,NewCampaignV2} from './pages/StoreCatalog.jsx';
-import {AnalyticsV2,SettingsV2,GeneralV2,PaymentsV2,ExportSettingsV2,OrderProcessingV2,NotificationsV2,StorefrontV2,AutomationsV2} from './pages/StoreSettings.jsx';
-function NotFound(){return <s-page heading="Page not found"><s-link slot="breadcrumb-actions" href="/">Preorders</s-link><s-section><s-paragraph>Return to Preorders.</s-paragraph><s-button href="/">Preorders</s-button></s-section></s-page>;}
+import {AnalyticsV2,ReportsV2,ReportV2} from './pages/StoreAnalytics.jsx';
+import {SettingsV2,GeneralV2,PaymentsV2,ExportSettingsV2,OrderProcessingV2,NotificationsV2,StorefrontV2,AutomationsV2} from './pages/StoreSettings.jsx';
+
+function NotFound(){
+ return <s-page heading="Page not found">
+  <s-link slot="breadcrumb-actions" href="/">Preorders</s-link>
+  <s-section><s-button href="/">Return to preorders</s-button></s-section>
+ </s-page>;
+}
+
+const pages={
+ '/':OrdersV2,
+ '/overview':OverviewV2,
+ '/orders/:id':OrderV2,
+ '/products':ProductsV2,
+ '/products/new':NewProductV2,
+ '/products/:id':ProductV2,
+ '/campaigns':CampaignsV2,
+ '/campaigns/new':NewCampaignV2,
+ '/campaigns/:id':CampaignV2,
+ '/procurement':PurchasesV2,
+ '/procurement/new':NewPurchaseV2,
+ '/procurement/requirements':ProcurementV2,
+ '/procurement/:id':PurchaseV2,
+ '/analytics':AnalyticsV2,
+ '/analytics/reports':ReportsV2,
+ '/analytics/reports/:id':ReportV2,
+ '/settings':SettingsV2,
+ '/settings/general':GeneralV2,
+ '/settings/payments':PaymentsV2,
+ '/settings/export':ExportSettingsV2,
+ '/settings/order-processing':OrderProcessingV2,
+ '/settings/notifications':NotificationsV2,
+ '/settings/storefront':StorefrontV2,
+ '/settings/automations':AutomationsV2,
+};
+
+function CurrentPage(){
+ const {path,wasPush}=useLocation();
+ useLayoutEffect(()=>{if(wasPush)scrollTo(0,0);},[path]);
+ const [base,id]=path.match(/^(.*)\/([^/]+)$/)?.slice(1)||[];
+ const Page=pages[path]||pages[base+'/:id']||NotFound;
+ return <Page key={path} id={decodeURIComponent(id||'')}/>;
+}
+
 export default async()=>{render(<App/>,document.body);};
-function App(){return <LocationProvider><s-app-nav><s-link href="/overview">Overview</s-link><s-link href="/">Preorders</s-link><s-link href="/products">Products</s-link><s-link href="/campaigns">Campaigns</s-link><s-link href="/procurement">Procurement</s-link><s-link href="/analytics">Analytics</s-link><s-link href="/settings">Settings</s-link></s-app-nav><ErrorBoundary><Router><Route path="/overview" component={OverviewV2}/><Route path="/procurement" component={ProcurementV2}/><Route path="/" component={OrdersV2}/><Route path="/orders/:id" component={OrderV2}/><Route path="/products" component={ProductsV2}/><Route path="/products/new" component={NewProductV2}/><Route path="/products/:id" component={ProductV2}/><Route path="/campaigns" component={CampaignsV2}/><Route path="/campaigns/new" component={NewCampaignV2}/><Route path="/campaigns/:id" component={CampaignV2}/><Route path="/analytics" component={AnalyticsV2}/><Route path="/settings" component={SettingsV2}/><Route path="/settings/general" component={GeneralV2}/><Route path="/settings/payments" component={PaymentsV2}/><Route path="/settings/export" component={ExportSettingsV2}/><Route path="/settings/order-processing" component={OrderProcessingV2}/><Route path="/settings/notifications" component={NotificationsV2}/><Route path="/settings/storefront" component={StorefrontV2}/><Route path="/settings/automations" component={AutomationsV2}/><Route default component={NotFound}/></Router></ErrorBoundary></LocationProvider>;}
+function App(){
+ return <LocationProvider>
+  <s-app-nav>
+   <s-link href="/overview">Overview</s-link>
+   <s-link href="/">Preorders</s-link>
+   <s-link href="/products">Products</s-link>
+   <s-link href="/campaigns">Campaigns</s-link>
+   <s-link href="/procurement">Procurement</s-link>
+   <s-link href="/analytics">Analytics</s-link>
+   <s-link href="/settings">Settings</s-link>
+  </s-app-nav>
+  <ErrorBoundary><CurrentPage/></ErrorBoundary>
+ </LocationProvider>;
+}

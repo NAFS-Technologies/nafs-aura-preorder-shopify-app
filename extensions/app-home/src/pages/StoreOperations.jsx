@@ -1,4 +1,6 @@
+import {t} from '../ui/i18n.mjs';
 import {useState} from 'preact/hooks';
+import {useLocation} from 'preact-iso';
 import {admin,format} from '../../../../shared/models/shopify.mjs';
 import * as v from '../../../../shared/models/store-v2.mjs';
 import {recentWindow,reportWindow,collectReport,summarizeReport} from '../../../../shared/models/native-report.mjs';
@@ -19,16 +21,16 @@ export function OverviewV2(){
  const summary=report.data?.summary,checkout=ready.data;
  const setupLoaded=!!(checkout&&campaigns.data&&products.data);
  const setup=[
-  {title:'Configure checkout',description:'Select a supported payment provider and the Online Store.',href:'/settings/payments',icon:'credit-card',done:!!checkout?.configured},
-  {title:'Verify checkout',description:'Test an advance payment and record the result.',href:'/settings/payments',icon:'check-circle',done:!!checkout?.settings.approved},
-  {title:'Create a campaign',description:'Set the schedule and advance for a group of products.',href:'/campaigns/new',icon:'calendar',done:!!campaigns.data?.length},
-  {title:'Add a preorder product',description:'Create a dedicated product and assign it to a campaign.',href:'/products/new',icon:'product',done:!!products.data?.nodes?.length}
+  {title:'Configure checkout',description:t('operations.supportedPaymentProvider'),href:'/settings/payments',icon:'credit-card',done:!!checkout?.configured},
+  {title:'Verify checkout',description:t('operations.testAdvancePayment'),href:'/settings/payments',icon:'check-circle',done:!!checkout?.settings.approved},
+  {title:'Create a campaign',description:t('operations.scheduleAdvanceGroup'),href:'/campaigns/new',icon:'calendar',done:!!campaigns.data?.length},
+  {title:'Add a preorder product',description:t('operations.createDedicatedProduct'),href:'/products/new',icon:'product',done:!!products.data?.nodes?.length}
  ];
  const remaining=setup.filter(item=>!item.done);
  const work=summary?[
   {title:'Awaiting advance',count:summary.states.Pending||0,href:orderViewHref({status:'Pending'}),icon:'credit-card'},
   {title:'Payment or classification review',count:report.data.review,href:orderViewHref({status:'Needs review'}),icon:'alert-circle'},
-  {title:'Ready for procurement',count:summary.states['Request confirmed']||0,href:'/procurement',icon:'product'},
+  {title:'Ready for procurement',count:summary.states['Request confirmed']||0,href:'/procurement/requirements',icon:'product'},
   {title:'Open exceptions',count:report.data.issues,href:orderViewHref({status:'Open issues'}),icon:'flag'},
   {title:'Ready for handoff',count:summary.states.Arrived||0,href:orderViewHref({status:'Arrived'}),icon:'delivery'}
  ]:[];
@@ -56,8 +58,8 @@ export function OverviewV2(){
       </ResponsiveGrid>
      </s-section>)}
     </s-stack>
-    <s-section heading="Needs attention" subheading="Counts cover the last 30 days. Worklists show all matching orders." padding="none">
-     <NavRows items={work.map(({count,...item})=>({...item,detail:<s-badge tone={count?'attention':'neutral'}>{count}</s-badge>}))}/>
+    <s-section heading="Needs attention" subheading={t('operations.countsCoverLast')} padding="none">
+     <NavRows items={work.map(({count,...item})=>({...item,detail:<s-badge tone={count?'warning':'neutral'}>{count}</s-badge>}))}/>
     </s-section>
    </>:null}
    {setupLoaded&&remaining.length>0?<s-section heading="Set up preorders" subheading={(setup.length-remaining.length)+' of '+setup.length+' steps complete'} padding="none">
@@ -89,13 +91,13 @@ const vendorKey=vendor=>'vendor:'+vendor;
 const orderHref=id=>'/orders/'+shortId(id);
 
 function RequirementStatus({group,needsReview}){
- if(needsReview)return <s-badge tone="attention">Needs review</s-badge>;
+ if(needsReview)return <s-badge tone="warning">Needs review</s-badge>;
  if(!group.outstanding)return <s-badge tone="success">Received</s-badge>;
  return <s-badge tone="neutral">{group.received?'Partially received':'Outstanding'}</s-badge>;
 }
 
-function RequirementDetails({group,needsReview,onClose}){
- return <s-modal id="procurement-requirement" heading={group?.title||'Purchase requirement'} size="large" onAfterhide={onClose}>
+function RequirementDetails({group,needsReview,orderLink,onClose}){
+ return <s-modal id="procurement-requirement" heading={group?.title||'Purchase requirement'} size="large" onAfterHide={onClose}>
   {group?<s-stack gap="base">
    <s-section heading="Requirement details">
     <s-stack gap="base">
@@ -112,7 +114,7 @@ function RequirementDetails({group,needsReview,onClose}){
        <Row label="Outstanding">{group.outstanding}</Row>
       </s-stack>
      </ResponsiveGrid>
-     {group.overReceived?<s-banner tone="warning">{group.overReceived} units were recorded above the required quantities. Review the preorder lines before purchasing.</s-banner>:null}
+     {group.overReceived?<s-banner tone="warning">{group.overReceived}{t('operations.unitsWereRecorded')}</s-banner>:null}
     </s-stack>
    </s-section>
    <LocalTable heading="Preorder lines" label="Preorder lines" columns={['Preorder',...quantityColumns]}
@@ -120,12 +122,19 @@ function RequirementDetails({group,needsReview,onClose}){
      <s-link href={orderHref(order.id)}>{order.name}</s-link>,order.required,order.received,Math.max(0,order.required-order.received)
     ]}))} resetKey={group.key}/>
   </s-stack>:null}
-  <Button slot="primary-action" primary commandFor="procurement-requirement" command="--hide">Done</Button>
+  {orderLink?<Button slot="primary-action" primary href={orderLink}>Create purchase order</Button>:
+   <Button slot="primary-action" primary commandFor="procurement-requirement" command="--hide">Done</Button>}
+  {orderLink?<Button slot="secondary-actions" commandFor="procurement-requirement" command="--hide">Done</Button>:null}
  </s-modal>;
 }
 
 export function ProcurementV2(){
- const [range,setRange]=useState(recentWindow);
+ const {query:locationQuery}=useLocation();
+ const [range,setRange]=useState(()=>{
+  const {from,to}=locationQuery||{};
+  if(from&&to)try{reportWindow(from,to);return {from,to};}catch{}
+  return recentWindow();
+ });
  const [draft,setDraft]=useState(range),[dateError,setDateError]=useState('');
  const [query,setQuery]=useState(''),[view,setView]=useState('all'),[vendor,setVendor]=useState(''),[sort,setSort]=useState('vendor');
  const [selected,setSelected]=useState(null);
@@ -153,6 +162,8 @@ export function ProcurementV2(){
  const detail=groups.find(group=>group.key===selected);
  const filtered=!!(query.trim()||vendor||view!=='all');
  const canExport=rows.length>0&&!res.loading&&!res.error&&!exceptions.size;
+ const orderLink=canExport&&detail?.outstanding&&detail.key.startsWith('gid://shopify/ProductVariant/')?
+  '/procurement/new?'+new URLSearchParams({requirement:detail.key,from:range.from,to:range.to}):null;
  const period=formatCalendarDate(range.from)+' – '+formatCalendarDate(range.to);
  const clearFilters=()=>{setQuery('');setVendor('');setView('all');};
  const changeDate=(field,value)=>{
@@ -169,7 +180,8 @@ export function ProcurementV2(){
   }catch(error){setDateError(error.message);}
  };
 
- return <s-page heading="Procurement" inlineSize="large">
+ return <s-page heading="Purchase requirements" inlineSize="large">
+  <s-link slot="breadcrumb-actions" href="/procurement">Purchase orders</s-link>
   <Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button>
   <Button slot="primary-action" primary disabled={!canExport} commandFor="procurement-csv" command="--show">Purchase list CSV</Button>
   <s-stack gap="base">
@@ -191,7 +203,7 @@ export function ProcurementV2(){
    {res.data&&!res.error?<>
     {exceptions.size?<s-banner tone="warning" heading="Purchase list needs review">
      <s-stack gap="small">
-      <s-text>Review {exceptions.size} flagged {exceptions.size===1?'preorder':'preorders'} before exporting this report.</s-text>
+      <s-text>Review {exceptions.size} flagged {exceptions.size===1?'preorder':'preorders'}{' before exporting this report.'}</s-text>
       <Button commandFor="procurement-exceptions" command="--show">Review preorders</Button>
      </s-stack>
     </s-banner>:null}
@@ -220,13 +232,13 @@ export function ProcurementV2(){
       <FilterChips items={vendor?[{key:'vendor',label:vendorOptions.find(option=>option.value===vendor)?.label||'Vendor',remove:()=>setVendor('')}]:[]} clear={clearFilters}/>
      </IndexControls>}
      empty={filtered?'No matching requirements':'No eligible purchase requirements'}
-     emptyDescription={filtered?'Change the search, view or vendor filter.':'Choose an order period with payment-verified preorders ready for procurement.'}
+     emptyDescription={filtered?'Change the search, view or vendor filter.':t('operations.orderPeriodPayment')}
      emptyAction={filtered?<Button onClick={clearFilters}>Clear filters</Button>:null}
-     footer={<s-text color="subdued">{rows.length} of {groups.length} requirements · {res.data.verifiedOrders} eligible preorders in this period</s-text>}
+     footer={<s-text color="subdued">{rows.length} of {groups.length} requirements · {res.data.verifiedOrders}{' eligible preorders in this period'}</s-text>}
      resetKey={JSON.stringify([reportKey,query,view,vendor,sort])}/>
    </>:null}
   </s-stack>
-  <RequirementDetails group={detail} needsReview={detail&&needsReview(detail)} onClose={()=>setSelected(null)}/>
+  <RequirementDetails group={detail} needsReview={detail&&needsReview(detail)} orderLink={orderLink} onClose={()=>setSelected(null)}/>
   <s-modal id="procurement-exceptions" heading="Preorders requiring review" size="large">
    <LocalTable label="Preorders requiring review" columns={['Preorder','Reason']}
     rows={[...exceptions].map(([id,{name,reasons}])=>({key:id,cells:[
@@ -239,7 +251,7 @@ export function ProcurementV2(){
   <s-modal id="procurement-csv" heading="Purchase list CSV" size="large">
    {canExport?<s-stack gap="base">
     <s-text color="subdued">{period} · UTC · {rows.length} matching {rows.length===1?'requirement':'requirements'}</s-text>
-    <s-paragraph>Copy the CSV to your supplier purchase spreadsheet. It includes all matching requirements across pages.</s-paragraph>
+    <s-paragraph>{t('operations.copyCsvSupplier')}</s-paragraph>
     <s-text-area label="CSV" value={purchaseCsv(rows)} readOnly/>
    </s-stack>:<s-paragraph>The purchase list is currently unavailable.</s-paragraph>}
    <Button slot="primary-action" primary commandFor="procurement-csv" command="--hide">Done</Button>
@@ -253,10 +265,10 @@ export function OrderOperations({order,reload,busy}){
  const save=async()=>{let input={kind:modal.kind,note};if(modal.kind==='receive')input={...input,lineId:modal.detail.line.id,quantity:amount};if(modal.kind==='issue')input={...input,id:modal.id,type};if(modal.kind==='resolve')input={...input,id:modal.detail.id};
   await saveOperation(order.id,input,modal.digest);setModal(null);reload();toast('Preorder operations updated');};
  return <>
-  <s-section heading="Receiving"><s-stack gap="base">{!canReceive?<s-text color="subdued">Receiving is available only on verified active preorder orders.</s-text>:null}{lines.map(item=><s-box key={item.line.id}><s-stack gap="small"><s-stack direction="inline" justifyContent="space-between" alignItems="center"><s-stack gap="small"><s-text type="strong">{item.line.title}</s-text><s-text color="subdued">{item.line.variantTitle||item.line.sku||''}</s-text></s-stack><Button disabled={!canReceive||busy} onClick={()=>open('receive',item)}>Record receipt</Button></s-stack><Row label="Received / required">{item.received} / {item.required}</Row>{item.overReceived?<s-banner tone="warning">Received quantity exceeds current order quantity. Review before fulfillment.</s-banner>:null}<s-divider/></s-stack></s-box>)}<s-text color="subdued">Receipts are operational records only. They do not change Shopify inventory or fulfill orders.</s-text></s-stack></s-section>
-  <s-section heading="Exceptions"><Button slot="secondary-actions" disabled={!editable||busy} onClick={()=>open('issue')}>Record issue</Button><s-stack gap="base">{state.issues.length?state.issues.map(issue=><s-box key={issue.id}><s-stack gap="small"><s-stack direction="inline" alignItems="center" justifyContent="space-between"><s-text type="strong">{issue.type}</s-text><s-badge tone={issue.status==='Open'?'attention':'success'}>{issue.status}</s-badge></s-stack><s-text>{issue.details}</s-text><s-text color="subdued">{formatDate(issue.createdAt)}</s-text>{issue.status==='Open'?<Button disabled={!editable||busy} onClick={()=>open('resolve',issue)}>Resolve issue</Button>:<s-text>{issue.resolution}</s-text>}<s-divider/></s-stack></s-box>):<s-text color="subdued">No recorded exceptions.</s-text>}<s-link href={'shopify:admin/orders/'+shortId(order.id)}>Manage refunds, changes and customer communication in Shopify</s-link></s-stack></s-section>
-  <s-section heading="Internal activity"><Button slot="secondary-actions" disabled={!editable||busy} onClick={()=>open('note')}>Add note</Button><s-stack gap="base">{state.events.length?[...state.events].reverse().map((event,i)=><s-box key={event.at+i}><s-text type="strong">{event.label}{event.kind==='receive'?' · '+event.from+' → '+event.to:''}</s-text>{event.note?<s-text>{event.note}</s-text>:null}<s-text color="subdued">{formatDate(event.at)} · App activity</s-text><s-divider/></s-box>):<s-text color="subdued">No app activity recorded.</s-text>}{state.snapshot?<s-text color="subdued">Line snapshot captured {formatDate(state.snapshot.capturedAt)}. Shopify remains the source of purchase and payment terms.</s-text>:null}<s-text color="subdued">Most recent 100 events. Staff identity and message delivery are not inferred.</s-text></s-stack></s-section>
-  {modal?<ConfirmDialog title={modal.kind==='receive'?'Record received quantity':modal.kind==='issue'?'Record issue':modal.kind==='resolve'?'Resolve issue':'Add internal note'} description={modal.kind==='receive'?'Enter the total received quantity for this order line, not an additional quantity.':'Internal operations only. No payment, refund or customer message is sent.'} onClose={()=>setModal(null)} onConfirm={save} confirmLabel="Save">
+  <s-section heading="Receiving"><s-stack gap="base">{!canReceive?<s-text color="subdued">{t('operations.receivingAvailableVerified')}</s-text>:null}{lines.map(item=><s-box key={item.line.id}><s-stack gap="small"><s-stack direction="inline" justifyContent="space-between" alignItems="center"><s-stack gap="small"><s-text type="strong">{item.line.title}</s-text><s-text color="subdued">{item.line.variantTitle||item.line.sku||''}</s-text></s-stack><Button disabled={!canReceive||busy} onClick={()=>open('receive',item)}>Record receipt</Button></s-stack><Row label="Received / required">{item.received} / {item.required}</Row>{item.overReceived?<s-banner tone="warning">{t('operations.receivedQuantityExceeds')}</s-banner>:null}<s-divider/></s-stack></s-box>)}<s-text color="subdued">{t('operations.receiptsOperationalRecords')}</s-text></s-stack></s-section>
+  <s-section heading="Exceptions"><Button slot="secondary-actions" disabled={!editable||busy} onClick={()=>open('issue')}>Record issue</Button><s-stack gap="base">{state.issues.length?state.issues.map(issue=><s-box key={issue.id}><s-stack gap="small"><s-stack direction="inline" alignItems="center" justifyContent="space-between"><s-text type="strong">{issue.type}</s-text><s-badge tone={issue.status==='Open'?'warning':'success'}>{issue.status}</s-badge></s-stack><s-text>{issue.details}</s-text><s-text color="subdued">{formatDate(issue.createdAt)}</s-text>{issue.status==='Open'?<Button disabled={!editable||busy} onClick={()=>open('resolve',issue)}>Resolve issue</Button>:<s-text>{issue.resolution}</s-text>}<s-divider/></s-stack></s-box>):<s-text color="subdued">No recorded exceptions.</s-text>}</s-stack></s-section>
+  <s-section heading="Internal activity"><Button slot="secondary-actions" disabled={!editable||busy} onClick={()=>open('note')}>Add note</Button><s-stack gap="base">{state.events.length?[...state.events].reverse().map((event,i)=><s-box key={event.at+i}><s-text type="strong">{event.label}{event.kind==='receive'?' · '+event.from+' → '+event.to:''}</s-text>{event.note?<s-text>{event.note}</s-text>:null}<s-text color="subdued">{formatDate(event.at)} · App activity</s-text><s-divider/></s-box>):<s-text color="subdued">No app activity recorded.</s-text>}{state.snapshot?<s-text color="subdued">{'Line snapshot captured '}{formatDate(state.snapshot.capturedAt)}{t('operations.shopifyRemainsSource')}</s-text>:null}<s-text color="subdued">{t('operations.mostRecentEvents')}</s-text></s-stack></s-section>
+  {modal?<ConfirmDialog title={modal.kind==='receive'?'Record received quantity':modal.kind==='issue'?'Record issue':modal.kind==='resolve'?'Resolve issue':'Add internal note'} description={modal.kind==='receive'?t('operations.totalReceivedQuantity'):t('operations.internalOperationsPayment')} onClose={()=>setModal(null)} onConfirm={save} confirmLabel="Save">
    {modal.kind==='receive'?<NumberField label="Total received" min={0} max={modal.detail.required} value={amount} onChange={setAmount}/>:null}{modal.kind==='issue'?<Select label="Issue type" value={type} onChange={setType} options={ISSUE_TYPES}/>:null}<Area label={modal.kind==='resolve'?'Resolution':'Note'} value={note} onChange={setNote}/>
   </ConfirmDialog>:null}
  </>;

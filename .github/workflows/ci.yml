@@ -19,10 +19,10 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
-      - name: Run Node regression suite
-        run: npm test
-      - name: Install syntax checker in isolated directory
+      - name: Install check dependencies in isolated directory
         run: npm install --prefix "$RUNNER_TEMP/preorder-checks" --no-package-lock --no-audit --no-fund --ignore-scripts typescript@5.9.3 esbuild@0.25.12 preact@10.27.2 preact-iso@2.9.1 @shopify/ui-extensions@2026.10.0 @preact/signals@2.3.0
+      - name: Run Node regression suite
+        run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" npm test
       - name: Validate JS and JSX source syntax
         run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" node scripts/check-syntax.cjs
       - name: Bundle extension entrypoints

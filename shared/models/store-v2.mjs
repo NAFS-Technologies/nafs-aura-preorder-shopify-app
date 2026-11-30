@@ -13,7 +13,7 @@ const positiveRate=value=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n
 const dateOnly=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value||'')||new Date(value+'T00:00:00Z').toISOString().slice(0,10)!==value)throw Error('Choose a valid calendar date.');return value;};
 const jsonField=(ownerId,key,value,field)=>({ownerId,namespace:NS,key,type:'json',value:JSON.stringify(value),compareDigest:field?.compareDigest??null});
 const productFields='id title handle status vendor productType tags requiresSellingPlan templateSuffix description descriptionHtml featuredImage{url altText} variantsCount{count} totalInventory config:metafield(namespace:"custom",key:"aura_preorder_v2"){value compareDigest}';
-const collectionFields='id title handle description descriptionHtml image{url altText} productsCount{count} config:metafield(namespace:"custom",key:"aura_preorder_campaign_v2"){value compareDigest}';
+const collectionFields='id title handle description descriptionHtml image{id url altText} sortOrder productsCount{count} config:metafield(namespace:"custom",key:"aura_preorder_campaign_v2"){value compareDigest}';
 const pageInfo='pageInfo{hasNextPage endCursor}';
 export function isProduct(p){return p?.tags?.includes(PRODUCT_TAG)&&readJson(p.config)?.version===2;}
 export function isCampaign(c){return readJson(c?.config)?.version===2;}
@@ -66,9 +66,15 @@ async function ensureSellingPlan(p,rate,dueInDays,api){
  const planId=group.sellingPlans.nodes[0]?.id;if(!planId)throw Error('Shopify did not return the selling plan. Keep the product in draft.');
  return {planGroupId:group.id,planId};
 }
-export async function listProducts(after=null,api=admin,{search='',status='All',sort='UPDATED_AT',reverse=true}={}){
- const q='tag:'+PRODUCT_TAG+(status==='All'?' status:active,draft,archived':' status:'+status.toLowerCase())+(search.trim()?' '+JSON.stringify(search.trim().slice(0,120)):'');
- const {products:p}=await api('query StoreProducts($after:String,$q:String!,$sort:ProductSortKeys!,$reverse:Boolean!){products(first:25,after:$after,query:$q,sortKey:$sort,reverse:$reverse){nodes{'+productFields+'} '+pageInfo+'}}',{after,q,...productSort(sort,reverse)});return {...p,nodes:p.nodes.filter(isProduct)};
+export async function listProducts(after=null,api=admin,{search='',status='All',sort='UPDATED_AT',reverse=true,vendor='',productType='',campaignId=''}={}){
+ if(!['All','Active','Draft','Archived'].includes(status))throw Error('Choose a supported product status.');
+ const terms=['tag:'+PRODUCT_TAG,status==='All'?'status:active,draft,archived':'status:'+status.toLowerCase()];
+ if(search.trim())terms.push(JSON.stringify(search.trim().slice(0,120)));
+ if(campaignId)terms.push('collection_id:'+gid(campaignId,'Collection').split('/').at(-1));
+ if(vendor.trim())terms.push('vendor:'+JSON.stringify(vendor.trim().slice(0,255)));
+ if(productType.trim())terms.push('product_type:'+JSON.stringify(productType.trim().slice(0,255)));
+ const {products:p}=await api('query StoreProducts($after:String,$q:String!,$sort:ProductSortKeys!,$reverse:Boolean!){products(first:25,after:$after,query:$q,sortKey:$sort,reverse:$reverse){nodes{'+productFields+'} '+pageInfo+'}}',{after,q:terms.join(' '),...productSort(sort,reverse)});
+ return {...p,nodes:p.nodes.filter(product=>isProduct(product)&&(!campaignId||productConfig(product).campaignId===campaignId))};
 }
 export async function getProduct(id,api=admin){gid(id,'Product');const {product:p,shop}=await api('query StoreProduct($id:ID!){shop{currencyCode} product(id:$id){'+productFields+' sellingPlanGroups(first:10){nodes{id sellingPlans(first:5){nodes{id name category}}} '+pageInfo+'} variants(first:100){nodes{id title sku price inventoryPolicy inventoryItem{tracked requiresShipping} image{url altText}} '+pageInfo+'}}}',{id});if(!isProduct(p))throw Error('This is not a dedicated preorder product.');return {...p,currency:shop?.currencyCode||'BDT'};}
 export async function createProduct(title,api=admin,details={}){
@@ -86,7 +92,7 @@ export async function listCampaigns(after=null,api=admin){
  return {nodes:nodes.filter(isCampaign),pageInfo:{hasNextPage:offset+selected.length<ids.length,endCursor:String(offset+selected.length)}};
 }
 export async function allCampaignsV2(api=admin){let after=null,out=[];do{const p=await listCampaigns(after,api);out.push(...p.nodes);after=p.pageInfo.hasNextPage?p.pageInfo.endCursor:null;}while(after);return out;}
-export async function getCampaign(id,api=admin){gid(id,'Collection');const {collection:c}=await api('query StoreCollection($id:ID!){collection(id:$id){'+collectionFields+' products(first:100){nodes{'+productFields+'} '+pageInfo+'}}}',{id});if(!isCampaign(c))throw Error('This is not a preorder campaign.');return c;}
+export async function getCampaign(id,api=admin,after=null){gid(id,'Collection');const {collection:c}=await api('query StoreCollection($id:ID!,$after:String){collection(id:$id){'+collectionFields+' products(first:100,after:$after){nodes{'+productFields+'} '+pageInfo+'}}}',{id,after});if(!isCampaign(c))throw Error('This is not a preorder campaign.');return c;}
 export async function createCampaign(title,api=admin,details={}){
  title=String(title||'').trim();if(!title||title.length>255)throw Error('Enter a campaign title.');
  const p=await readPrivate(api,[COLLECTIONS]),s=await settings(api),ids=p.fields[0].value?.ids||[];
@@ -125,8 +131,9 @@ export async function updateCampaign(id,input,api=admin,expectedDigest){
  if(c.products.pageInfo.hasNextPage||c.products.nodes.some(p=>!isProduct(p)||productConfig(p)?.enabled))throw Error('Pause all assigned preorder products before changing campaign rules. Remove ordinary products from this collection.');
  await atomicWrite(api,[jsonField(c.id,COLLECTION_KEY,config,c.config)]);return config;
 }
-export async function assignCampaign(productId,campaignId,api=admin){
+export async function assignCampaign(productId,campaignId,api=admin,expectedCampaignId){
  const p=await getProduct(productId,api),cfg=productConfig(p);if(cfg.enabled)throw Error('Pause the product before changing campaign.');
+ if(expectedCampaignId!==undefined&&(cfg.campaignId||null)!==expectedCampaignId)throw Error('The assigned campaign changed. Refresh before trying again.');
  const c=campaignId?await getCampaign(campaignId,api):null;
  if(c&&campaignConfig(c).closingAt)throw Error('Finish closing the campaign before assigning products.');
  if(c&&c.products.nodes.some(p=>!isProduct(p)))throw Error('This campaign contains ordinary products. Remove them first.');
@@ -190,14 +197,15 @@ export async function archiveProduct(id,api=admin){const p=await getProduct(id,a
 
 const operationField=' operations:metafield(namespace:"custom",key:"aura_preorder_operations_v1"){value compareDigest} ';
 const customerField=' customerProgress:metafield(namespace:"$app",key:"preorder_progress"){value compareDigest} ';
-const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name address1 address2 city province zip country phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+customerField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
+const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name firstName lastName company address1 address2 city province provinceCode zip country countryCodeV2 phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+customerField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
 // List uses Shopify's tag from the Order created Flow and its native financial status.
 // Full line-level evidence is fetched only for detail, mutations and export.
 const summaryOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus customer{id displayName} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField;
 export function orderConfig(o){const c=readJson(o.config);return c?.version===2?c:{version:2,stage:null,events:[]};}
 export function orderProof(o){
  if(!o?.tags?.includes(ORDER_TAG)||!o.lineItems?.nodes?.length||o.lineItems.pageInfo?.hasNextPage)return null;
- const lines=o.lineItems.nodes,preorders=lines.filter(l=>planRate(l)!==null&&(!l.product||l.product.tags?.includes(PRODUCT_TAG)));
+ const active=o.lineItems.nodes.filter(l=>l.currentQuantity!==0),lines=active.length?active:o.lineItems.nodes;
+ const preorders=lines.filter(l=>planRate(l)!==null&&(!l.product||l.product.tags?.includes(PRODUCT_TAG)));
  if(!preorders.length)return null;
  return {lines:preorders,mixed:preorders.length!==lines.length};
 }
@@ -206,7 +214,7 @@ export function financials(o){
  if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof)throw Error('Order is not a native preorder checkout.');
  const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet),currency=o.totalPriceSet.shopMoney.currencyCode;
  const mixed=!!proof?.mixed||o.tags.includes('aura-preorder-mixed');
- const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*planRate(l)/100),0):null;
+ const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*(l.currentQuantity??l.quantity??1)/(l.quantity||1)*planRate(l)/100),0):null;
  // Shopify's financial status confirms the checkout result. The line estimate is not
  // a replacement for Shopify's tax, shipping or native payment schedules.
  const verified=!!o.paymentTerms?.id&&!mixed&&!o.test&&!o.cancelledAt&&received>0&&(required===null||received>=required)&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
@@ -222,7 +230,38 @@ export async function listOrders(after=null,api=admin,options={}){
  const {orders:p}=await api('query NativePreorders($after:String,$q:String!,$sort:OrderSortKeys!,$reverse:Boolean!){orders(first:25,after:$after,query:$q,sortKey:$sort,reverse:$reverse){nodes{'+summaryOrderFields+'} '+pageInfo+'}}',{after,...query});
  return {...p,nodes:p.nodes.filter(o=>o.tags.includes(ORDER_TAG))};
 }
-export async function getOrder(id,api=admin){gid(id,'Order');const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+'}}',{id});if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');return order;}
+const orderDisplayFields=[
+ ...['currentSubtotalPriceSet','currentShippingPriceSet','currentTotalTaxSet'].map(field=>field+'{'+moneyFields+'}'),
+ 'shippingLines(first:10){nodes{id title}}',
+ 'fulfillments(first:25){id name status displayStatus createdAt totalQuantity trackingInfo(first:10){company number url}}',
+ 'fulfillmentsCount{count}',
+ 'taxesIncluded','currentSubtotalLineItemsQuantity'
+].join(' ');
+export async function getOrder(id,api=admin,{display=false,editing=false}={}){
+ gid(id,'Order');
+ const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode':'')+'}}',{id});
+ if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');
+ return order;
+}
+export const isWorkflowTag=tag=>/^aura-preorder(?:[-_]|$)/i.test(tag);
+export async function updateOrderNote(id,note,expected,api=admin){
+ if(typeof note!=='string')throw Error('Enter an order note.');
+ const order=await getOrder(id,api),previous=order.note||'';
+ if(order.test||order.cancelledAt||financials(order).mixed)throw Error('This order is read-only in Preorders.');
+ if(previous===note)return;
+ if(previous!==expected)throw Error('The order note changed elsewhere. Close, refresh and try again.');
+ mutation(await api('mutation UpdatePreorderNote($input:OrderInput!){orderUpdate(input:$input){order{id} userErrors{field message}}}',{input:{id,note}}),'orderUpdate');
+}
+export async function updateOrderTag(id,value,action,api=admin){
+ const tag=String(value||'').trim();
+ if(!tag||tag.length>255||/[,\u0000-\u001f\u007f]/.test(tag))throw Error('Enter one tag, up to 255 characters, without commas.');
+ if(!['add','remove'].includes(action))throw Error('Unsupported tag action.');
+ if(isWorkflowTag(tag))throw Error('Preorder workflow tags are managed by the app.');
+ const order=await getOrder(id,api),existing=order.tags.find(item=>item.toLowerCase()===tag.toLowerCase());
+ if(order.test||order.cancelledAt||financials(order).mixed)throw Error('This order is read-only in Preorders.');
+ if(action==='add'&&!existing)mutation(await api('mutation AddPreorderTag($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{field message}}}',{id,tags:[tag]}),'tagsAdd');
+ else if(action==='remove'&&existing)mutation(await api('mutation RemovePreorderTag($id:ID!,$tags:[String!]!){tagsRemove(id:$id,tags:$tags){userErrors{field message}}}',{id,tags:[existing]}),'tagsRemove');
+}
 export function transitionAllowed(o,target){const from=orderStatus(o);return ['Confirmed','Arrived','Delivered'].includes(target)&&!financials(o).review&&financials(o).verified&&({'Request confirmed':'Confirmed','Confirmed':'Arrived','Arrived':'Delivered'}[from]===target);}
 export async function setOrderStatus(id,target,api=admin){
  const o=await getOrder(id,api),old=orderConfig(o);if(!transitionAllowed(o,target))throw Error('Only the next operational status is allowed after advance verification.');

@@ -16,13 +16,19 @@ export function reportWindow(from,to){
 export function recentWindow(now=Date.now()){return {from:day(now-29*DAY),to:day(now)};}
 export const ORDER_SORTS=['CREATED_AT','CURRENT_TOTAL_PRICE','ORDER_NUMBER'];
 export const PRODUCT_SORTS=['UPDATED_AT','TITLE','INVENTORY_TOTAL','VENDOR'];
-export const PAYMENT_FILTERS=['paid','partially_paid','pending','authorized','refunded','partially_refunded','voided','unpaid'];
-export function orderQuery(tag,{search='',payment='',from='',to='',sort='CREATED_AT',reverse=true}={}){
+export const PAYMENT_FILTERS=['paid','partially_paid','pending','authorized','refunded','partially_refunded','voided','expired','unpaid'];
+export const FULFILLMENT_FILTERS=['unfulfilled','partial','fulfilled','on_hold','scheduled','unshipped','shipped','request_declined','needs_fulfillment'];
+export const RECORD_STATUS_FILTERS=['open','closed','cancelled'];
+export function orderQuery(tag,{search='',payment='',fulfillment='',recordStatus='',from='',to='',sort='CREATED_AT',reverse=true}={}){
  if(!ORDER_SORTS.includes(sort))throw Error('Unsupported order sort.');
  if(payment&&!PAYMENT_FILTERS.includes(payment))throw Error('Unsupported payment filter.');
+ if(fulfillment&&!FULFILLMENT_FILTERS.includes(fulfillment))throw Error('Unsupported fulfillment filter.');
+ if(recordStatus&&!RECORD_STATUS_FILTERS.includes(recordStatus))throw Error('Unsupported order status filter.');
  const terms=['tag:'+tag];
  if(search.trim())terms.push(JSON.stringify(search.trim().slice(0,120)));
- if(payment)terms.push('financial_status:'+payment);
+ if(payment)terms.push(payment==='unpaid'?'(financial_status:authorized OR financial_status:pending OR financial_status:partially_paid)':'financial_status:'+payment);
+ if(fulfillment)terms.push(fulfillment==='needs_fulfillment'?'(fulfillment_status:unfulfilled OR fulfillment_status:partial)':'fulfillment_status:'+fulfillment);
+ if(recordStatus)terms.push('status:'+recordStatus);
  if(from||to){const w=reportWindow(from,to);terms.push("created_at:>='"+w.start+"'","created_at:<'"+w.end+"'");}
  return {q:terms.join(' '),sort,reverse:!!reverse};
 }
@@ -60,8 +66,10 @@ export function summarizeReport(orders,financials,statusOf,window){
   t.sales+=f.total;t.received+=f.received;t.outstanding+=f.outstanding;t.orders++;
   const status=statusOf(order);states[status]=(states[status]||0)+1;
   const key=stamp.slice(0,10)+'|'+f.currency;
-  const d=daily[key]??={date:stamp.slice(0,10),currency:f.currency,orders:0,sales:0,received:0};
-  d.orders++;d.sales+=f.total;d.received+=f.received;
+  const d=daily[key]??={date:stamp.slice(0,10),currency:f.currency,orders:0,verified:0,sales:0,received:0,outstanding:0};
+  d.orders++;
+  if(f.verified)d.verified++;
+  d.sales+=f.total;d.received+=f.received;d.outstanding+=f.outstanding;
  }
  return {count,verified,totals,states,daily:Object.values(daily).sort((a,b)=>b.date.localeCompare(a.date)||a.currency.localeCompare(b.currency)),excluded};
 }
