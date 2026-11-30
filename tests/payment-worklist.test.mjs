@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {paymentQueueRow,listPaymentQueue} from '../shared/models/payment-worklist.mjs';
+const ledger={version:1,mode:'manual',currency:'BDT',orderTotal:10000,requiredAdvance:5000,dueAt:'2026-12-01T00:00:00Z',revision:1,lineSnapshot:[{id:'line1'}],entries:[],events:[]};
+const order=changes=>({id:'gid://shopify/Order/1',name:'#1',tags:['aura-preorder-order-v2','aura-preorder-manual-v1'],displayFinancialStatus:'PENDING',netPaymentSet:{shopMoney:{amount:'0',currencyCode:'BDT'}},localLedger:{value:JSON.stringify(ledger)},...changes});
+test('payment queue uses persisted deadline and a ledger with funds is not expired',()=>{assert.equal(paymentQueueRow(order(),Date.parse('2026-12-02')).status,'Expiry review');const paid={...ledger,entries:[{id:'receipt_1',kind:'receipt',method:'bank',reference:'TXN1',amount:5000,at:'2026-11-30T10:00:00Z'}]};assert.equal(paymentQueueRow(order({localLedger:{value:JSON.stringify(paid)}}),Date.parse('2026-12-02')).status,'Balance due');});
+test('unreadable data is reviewable, extra Shopify funds require reconciliation',()=>{assert.equal(paymentQueueRow(order({localLedger:{value:'bad json'}})).status,'Unreadable ledger');assert.equal(paymentQueueRow(order({netPaymentSet:{shopMoney:{amount:'50',currencyCode:'BDT'}}})).status,'Needs reconciliation');});
+test('pagination remains explicit and no mutation is issued while scanning',async()=>{let calls=0;const result=await listPaymentQueue('cursor',async(q,v)=>{calls++;assert.match(q,/^query/);assert.equal(v.after,'cursor');return {orders:{nodes:[order()],pageInfo:{hasNextPage:true,endCursor:'next'}}};});assert.equal(calls,1);assert.equal(result.pageInfo.endCursor,'next');});
