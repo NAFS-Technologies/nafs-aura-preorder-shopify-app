@@ -8,10 +8,6 @@ type = "ui_extension"
 target = "admin.product-details.block.render"
 module = "./src/Product.jsx"
 
-[[extensions.targeting]]
-target = "admin.product-details.action.render"
-module = "./src/ProductActions.jsx"
-
 [[extensions]]
 name = "Aura Preorders — order"
 handle = "aura-preorder-order"
@@ -21,6 +17,20 @@ type = "ui_extension"
 target = "admin.order-details.block.render"
 module = "./src/Order.jsx"
 
+[[extensions]]
+name = "Aura Preorders"
+handle = "aura-preorder-product-actions"
+uid = "b3c8487d-9c37-45de-a9a0-61427e44bf3a94202a62"
+type = "ui_extension"
+[[extensions.targeting]]
+target = "admin.product-details.action.render"
+module = "./src/ProductActions.jsx"
+
+[[extensions]]
+name = "Aura Preorders"
+handle = "aura-preorder-order-actions"
+uid = "9df954ec-4aa7-de2b-19da-feae0aaf03a236abb23d"
+type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.order-details.action.render"
 module = "./src/OrderActions.jsx"

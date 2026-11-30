@@ -78,7 +78,7 @@ npm run build:app-home -- --release-data .shopify/app-home-release
 node scripts/check-release.cjs .shopify/app-home-release/app-home-release.json
 ```
 
-`check:contextual-budgets` checks each full order/product extension with its block and action together, and verifies matching language assets. The release builder enforces App Home's 64 KiB compressed entrypoint budget; the release validator checks generated JavaScript and its static-data manifest. `.github/workflows/ci.yml` runs corresponding checks. These are not an authenticated Shopify CLI build, Theme Check, connector run or real-store UI acceptance. Built for Shopify remains a design/performance target, not a certification claim.
+`check:contextual-budgets` checks the registered order and product blocks and actions as separate Shopify extensions and verifies matching language assets. The release builder enforces App Home's 64 KiB compressed entrypoint budget; the release validator checks generated JavaScript and its static-data manifest. `.github/workflows/ci.yml` runs corresponding checks. These are not an authenticated Shopify CLI build, Theme Check, connector run or real-store UI acceptance. Built for Shopify remains a design/performance target, not a certification claim.
 
 ## Linked development-store release
 

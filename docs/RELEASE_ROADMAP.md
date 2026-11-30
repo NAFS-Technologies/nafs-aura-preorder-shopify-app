@@ -57,7 +57,7 @@ Shipment manifests support **20 allocation lines**. Departure can guard at most 
 
 App Home contains worklists and coordination. Shopify order **More actions → Aura Preorders** contains payments, local receipts/refunds, audit/recovery, edits, cancellation, returns and fulfillment. Product **More actions → Aura Preorders** contains media and variant/price forms. Contextual blocks link to their action targets. App Home local-payment/audit details hand off to the native order.
 
-The contextual budget check bundles each block/action pair as one complete extension and verifies matching locales. The packed App Home release stores static text and GraphQL selections in a release-specific private AppInstallation payload. Its entrypoint verifies the exact SHA-256 digest before use. This is persisted data, not remotely loaded executable code. No external backend or database is introduced. Seed and read back the matching payload before `deploy --no-build`; preserve older matching payloads for rollback.
+The contextual budget check bundles each Shopify extension registration and verifies matching locales. Register admin blocks and actions separately. The packed App Home release stores static text and GraphQL selections in a release-specific private AppInstallation payload. Its entrypoint verifies the exact SHA-256 digest before use. This is persisted data, not remotely loaded executable code. No external backend or database is introduced. Seed and read back the matching payload before `deploy --no-build`; preserve older matching payloads for rollback.
 
 ## Release QA to run
 
