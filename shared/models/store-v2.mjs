@@ -224,7 +224,7 @@ export function financials(o,{allowDevelopmentTest=false}={}){
  if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof&&!local)throw Error('Order is not a verified preorder.');
  const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet),currency=o.totalPriceSet.shopMoney.currencyCode;
  const mixed=!!proof?.mixed||o.tags.includes('aura-preorder-mixed');
- if(local)return {currency,original,total,received,outstanding,required:local.ledger.requiredAdvance,verified:local.verified,mixed,review:local.review,mode:'manual',localReceived:local.net,localOutstanding:local.outstanding,localReconciled:local.reconciled,overdue:local.overdue};
+ if(local)return {currency,original,total,received,outstanding,required:local.ledger.requiredAdvance,verified:local.verified,mixed,review:local.review||(['Confirmed','Arrived','Delivered'].includes(orderConfig(o).stage)&&!local.verified),mode:'manual',localReceived:local.net,localOutstanding:local.outstanding,localReconciled:local.reconciled,overdue:local.overdue};
  const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*(l.currentQuantity??l.quantity??1)/(l.quantity||1)*planRate(l)/100),0):null;
  // Shopify's financial status confirms the checkout result. The line estimate is not
  // a replacement for Shopify's tax, shipping or native payment schedules.

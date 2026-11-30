@@ -45,7 +45,7 @@ export function localFinancials(order,{allowDevelopmentTest=false,now=Date.now()
  const ledger=localLedger(order);if(!ledger)return null;
  const totals=ledgerTotals(ledger),native=order.netPaymentSet?.shopMoney;
  const nativeReceived=native?.currencyCode===ledger.currency?toMinor(native.amount,ledger.currency):null;
- const full=!!order.lineItems,proof=!full||!!localProof(order,ledger);
+ const full=!!order.lineItems,proof=order.tags?.includes(LOCAL_ORDER_TAG)&&order.tags?.includes('aura-preorder-order-v2')&&(!full||!!localProof(order,ledger));
  const reconciled=!!ledger.reconciliation&&nativeReceived===totals.net&&nativeReceived===ledger.orderTotal&&order.displayFinancialStatus==='PAID';
  const review=!proof||order.tags?.includes('aura-preorder-mixed')||nativeReceived===null||nativeReceived!==0&&!reconciled||!!order.test&&!(allowDevelopmentTest&&order.developmentStore)||totals.net<0;
  return {...totals,ledger,review,verified:!review&&!order.cancelledAt&&totals.advanceRemaining===0,reconciled,overdue:!order.cancelledAt&&totals.advanceRemaining>0&&Date.parse(ledger.dueAt)<=now};
