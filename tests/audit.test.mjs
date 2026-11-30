@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {auditTimeline,recoveryItems,appendAuditNote} from '../shared/models/audit.mjs';
+const order={id:'gid://shopify/Order/1',config:{value:JSON.stringify({version:2,events:[{id:'progress1',at:'2026-11-30T00:00:00Z',to:'Confirmed'}]})}};
+test('audit retains source and does not invent staff identity or a missing timestamp',()=>{const rows=auditTimeline(order,{payment:{id:'payment1',status:'pending'}});assert.equal(rows.length,2);assert.equal(rows[1].at,null);assert.match(rows[0].actor,/identity unavailable/);});
+test('unresolved recovery states are visible without resetting locks',()=>{const items=recoveryItems(order,{payment:{status:'pending'},cancellation:{status:'ready'},return:{phase:'reconciling'},edit:{pending:false}});assert.deepEqual(items.map(x=>x.kind),['payment','return']);});
+test('notes use compare-and-set and preserve explicit retry identity',async()=>{let writes=0;const api=async(q,v)=>{if(q.startsWith('query'))return {currentAppInstallation:{id:'gid://shopify/AppInstallation/1',f0:null}};writes++;assert.equal(v.input[0].compareDigest,null);return {metafieldsSet:{metafields:[],userErrors:[]}};};await assert.rejects(()=>appendAuditNote(order.id,{id:'note12345',note:'Reviewed',expectedDigest:'stale'},api),/changed/);assert.equal(writes,0);await appendAuditNote(order.id,{id:'note12345',note:'Reviewed',expectedDigest:null},api);assert.equal(writes,1);});
