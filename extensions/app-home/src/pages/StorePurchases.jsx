@@ -57,6 +57,7 @@ export function PurchasesV2(){
   <Button slot="primary-action" primary href={root+'/new'}>Create purchase order</Button>
   <Button slot="secondary-actions" href={root+'/requirements'}>Purchase requirements</Button>
   <Button slot="secondary-actions" href={root+'/suppliers'}>Suppliers</Button>
+  <Button slot="secondary-actions" href={root+'/allocations'}>Allocations</Button>
   <Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button>
   <ErrorBanner error={res.error}/>
   <LocalTable label="Purchase orders" busy={res.loading} error={!!res.error} hiddenColumns={hidden} resetKey={JSON.stringify([view,query,supplier,destination,sort])}
@@ -315,6 +316,7 @@ function PurchaseSummary({record,onSaved}){
  return <s-page heading={purchaseName(order.id)} inlineSize="base">
   <s-link slot="breadcrumb-actions" href={root}>Purchase orders</s-link>
   <Button slot="primary-action" primary disabled={!order.lines.length} onClick={()=>setAction('copy')}>Copy supplier order</Button>
+  <Button slot="secondary-actions" href={root+'/allocations?purchase='+order.id}>Allocate to preorders</Button>
   <ResourceMenu slot="secondary-actions" id="purchase-actions" items={[
    {label:'Refresh order',onClick:onSaved},
    status==='Ordered'?{label:'Cancel purchase order',tone:'critical',onClick:()=>setAction('cancel')}:null

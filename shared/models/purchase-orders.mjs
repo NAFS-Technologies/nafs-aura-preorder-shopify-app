@@ -3,13 +3,14 @@ import {atomicWrite,privateWrite,readPrivate} from './storage.mjs';
 import {collectReport,reportWindow} from './native-report.mjs';
 import {PRODUCT_TAG} from './store-v2.mjs';
 import {SUPPLIERS_KEY,supplierState,recordIdPattern} from './suppliers.mjs';
+import {ALLOCATIONS_KEY,allocationState,activeAllocations} from './procurement-state.mjs';
 
 const prefix='purchase_order_v1_';
 const idPattern=/^[a-f0-9]{32}$/;
 export const PURCHASE_LINE_LIMIT=50;
 export const variantIdPattern=/^gid:\/\/shopify\/ProductVariant\/[0-9]+$/;
 export const purchaseName=id=>'PO-'+id.slice(0,12).toUpperCase();
-const fieldKey=id=>{
+export const purchaseKey=id=>{
  if(!idPattern.test(id))throw Error('Invalid purchase order identifier.');
  return prefix+id;
 };
@@ -75,7 +76,7 @@ export function purchaseStatus(order){
  if(order.lines.every(line=>line.received===line.quantity))return 'Received';
  return order.lines.some(line=>line.received>0)?'Partially received':'Ordered';
 }
-function parsePurchase(value,id){
+export function purchaseState(value,id){
  if(value===null)return null;
  if(value.version!==1||value.id!==id||!Array.isArray(value.lines))throw Error('Invalid purchase order record.');
  return value;
@@ -97,13 +98,13 @@ export async function listPurchases(api=admin){
   if(!page)throw Error('Purchase order records are unavailable.');
   return {...page,nodes:page.nodes.filter(field=>field.key.startsWith(prefix)).map(field=>{
    const id=field.key.slice(prefix.length);
-   return parsePurchase(JSON.parse(field.value),id);
+   return purchaseState(JSON.parse(field.value),id);
   })};
  });
 }
 async function purchaseRecord(id,api){
- const {owner,fields:[field]}=await readPrivate(api,[fieldKey(id)]);
- return {owner,field,order:parsePurchase(field.value,id),digest:field.raw?.compareDigest??null};
+ const {owner,fields:[field]}=await readPrivate(api,[purchaseKey(id)]);
+ return {owner,field,order:purchaseState(field.value,id),digest:field.raw?.compareDigest??null};
 }
 export async function getPurchase(id,api=admin){
  const {order,digest}=await purchaseRecord(id,api);
@@ -134,6 +135,10 @@ export async function changePurchase(id,action,expected,api=admin){
  if(!order)throw Error('Purchase order was not found.');
  if(digest!==expected)throw Error('This purchase order changed elsewhere. Refresh before continuing.');
  const status=purchaseStatus(order),now=new Date().toISOString();
+ const {fields:[allocationField]}=await readPrivate(api,[ALLOCATIONS_KEY]);
+ const linked=activeAllocations(allocationState(allocationField.value)).filter(a=>a.purchaseId===id);
+ if(action.kind==='cancel'&&linked.length)throw Error('Release allocations before cancelling this purchase order.');
+ if(action.kind==='receive'&&linked.length)throw Error('Receive allocated items through their shipment to keep customer receipts in sync.');
  let next;
  if(action.kind==='order'){
   if(status!=='Draft')throw Error('Only a draft purchase order can be marked as ordered.');
@@ -153,7 +158,7 @@ export async function changePurchase(id,action,expected,api=admin){
   next={...order,cancelledAt:now};
  }else throw Error('Unknown purchase order action.');
  next.updatedAt=now;
- await atomicWrite(api,[privateWrite(owner,field,next)]);
+ await atomicWrite(api,[privateWrite(owner,field,next),privateWrite(owner,allocationField,allocationState(allocationField.value))]);
  return next;
 }
 export function purchaseOrderCsv(order){
