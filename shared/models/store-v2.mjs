@@ -2,6 +2,7 @@ import {admin,mutation,cents,format,csvCell,toMinor} from './shopify.mjs';
 import {atomicWrite,readPrivate,privateWrite} from './storage.mjs';
 import {orderQuery,productSort,plainDescription} from './native-report.mjs';
 import {progressRecord} from './customer-progress.mjs';
+import {localProof,localFinancials,LOCAL_ORDER_TAG} from './local-ledger.mjs';
 export const PRODUCT_TAG='aura-preorder-v2',ORDER_TAG='aura-preorder-order-v2',EXPORT_TAG='aura-preorder-export-v2',NS='custom',PRODUCT_KEY='aura_preorder_v2',COLLECTION_KEY='aura_preorder_campaign_v2',ORDER_KEY='aura_preorder_order_v2';
 const SETTINGS='store_v2_settings',COLLECTIONS='store_v2_collections';
 export const STATES=['Pending','Request confirmed','Confirmed','Arrived','Delivered','Cancelled'];
@@ -152,7 +153,12 @@ export async function ensureLandingCollection(api=admin){
 }
 export async function publishProduct(id,api=admin){
  const p=await getProduct(id,api),cfg=productConfig(p),ready=await checkoutReadiness(api);
- if(!ready.ready)throw Error(ready.reason);
+ const manual=cfg.paymentMode==='manual';
+ if(manual){
+  const local=await readPrivate(api,['local_payment_settings_v1']);
+  if(!local.fields[0].value?.enabled||!ready.settings.publicationId)throw Error('Verify local payment settings and select the Online Store publication.');
+  if(p.sellingPlanGroups.pageInfo.hasNextPage||p.sellingPlanGroups.nodes.length)throw Error('A local-payment product must not contain selling plans.');
+ }else if(!ready.ready)throw Error(ready.reason);
  if(p.status!=='DRAFT'&&!(p.status==='ACTIVE'&&cfg.enabled))throw Error('Set the product to Draft before activation.');
  if(!p.featuredImage||!p.variants.nodes.length||p.variants.pageInfo.hasNextPage||p.variants.nodes.some(v=>!v.inventoryItem?.requiresShipping||toMinor(v.price,p.currency)<=0))throw Error('Add media and a positive price to all physical variants (maximum 100).');
  if(!cfg.campaignId)throw Error('Assign a preorder campaign.');
@@ -167,7 +173,7 @@ export async function publishProduct(id,api=admin){
  };
  if(p.status==='ACTIVE'&&cfg.enabled){await verifyCampaign();return true;}
  const catalogId=await ensureLandingCollection(api);
- const plan=await ensureSellingPlan(p,effective.rate,ready.settings.dueInDays,api);
+ const plan=manual?{}:await ensureSellingPlan(p,effective.rate,ready.settings.dueInDays,api);
  // Record the plan ID while still draft, so a failed activation never creates duplicate plans.
  const planCfg={...cfg,...plan,rate:effective.rate,dueInDays:ready.settings.dueInDays,enabled:false};
  await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,planCfg,p.config)]);
@@ -179,7 +185,7 @@ export async function publishProduct(id,api=admin){
  await atomicWrite(api,[jsonField(p.id,PRODUCT_KEY,value,fresh.config)]);
  try{
  await verifyCampaign();
- mutation(await api('mutation PreorderActivate($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id:p.id,status:'ACTIVE',requiresSellingPlan:true,templateSuffix:'aura-preorder-v2'}}),'productUpdate');
+ mutation(await api('mutation PreorderActivate($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id:p.id,status:'ACTIVE',requiresSellingPlan:!manual,templateSuffix:'aura-preorder-v2'}}),'productUpdate');
  for(const resource of [catalogId,c.id,p.id])mutation(await api('mutation PublishPreorder($id:ID!,$input:[PublicationInput!]!){publishablePublish(id:$id,input:$input){userErrors{field message}}}',{id:resource,input:[{publicationId:ready.settings.publicationId}]}),'publishablePublish');
  await verifyCampaign();
  }catch(e){try{await pauseProduct(p.id,api);}catch(rollback){throw Error('Activation failed: '+e.message+'. Recovery also failed: '+rollback.message+'. Check the product status in Shopify immediately.');}throw e;}
@@ -196,13 +202,15 @@ export async function pauseProduct(id,api=admin){
 export async function archiveProduct(id,api=admin){const p=await getProduct(id,api);if(p.status==='ARCHIVED')return true;await pauseProduct(id,api);mutation(await api('mutation ArchivePreorder($product:ProductUpdateInput!){productUpdate(product:$product){product{id status} userErrors{field message}}}',{product:{id,status:'ARCHIVED'}}),'productUpdate');}
 
 const operationField=' operations:metafield(namespace:"custom",key:"aura_preorder_operations_v1"){value compareDigest} ';
+const localField=' localLedger:metafield(namespace:"$app",key:"preorder_local_payments_v1"){value compareDigest} ';
 const customerField=' customerProgress:metafield(namespace:"$app",key:"preorder_progress"){value compareDigest} ';
-const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name firstName lastName company address1 address2 city province provinceCode zip country countryCodeV2 phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+customerField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
+const detailOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus note email phone customer{id displayName} shippingAddress{name firstName lastName company address1 address2 city province provinceCode zip country countryCodeV2 phone} billingAddress{name address1 address2 city province zip country phone} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id dueInDays paymentSchedules(first:10){nodes{totalBalance{amount currencyCode} balanceDue{amount currencyCode} completedAt dueAt}}} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+customerField+localField+' lineItems(first:100){nodes{id title name variantTitle sku vendor quantity currentQuantity originalUnitPriceSet{'+moneyFields+'} discountedTotalSet{'+moneyFields+'} sellingPlan{name sellingPlanId} product{id tags} variant{id image{url altText} product{featuredImage{url altText}}}} '+pageInfo+'}';
 // List uses Shopify's tag from the Order created Flow and its native financial status.
 // Full line-level evidence is fetched only for detail, mutations and export.
-const summaryOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus customer{id displayName} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField;
+const summaryOrderFields='id name createdAt updatedAt cancelledAt test tags displayFinancialStatus displayFulfillmentStatus customer{id displayName} totalPriceSet{'+moneyFields+'} currentTotalPriceSet{'+moneyFields+'} netPaymentSet{'+moneyFields+'} totalOutstandingSet{'+moneyFields+'} paymentTerms{id} config:metafield(namespace:"custom",key:"aura_preorder_order_v2"){value compareDigest} exportQueue:metafield(namespace:"custom",key:"aura_preorder_export_queue_v2"){value compareDigest} exportReceipt:metafield(namespace:"custom",key:"aura_preorder_export_receipt_v2"){value compareDigest} '+operationField+localField;
 export function orderConfig(o){const c=readJson(o.config);return c?.version===2?c:{version:2,stage:null,events:[]};}
 export function orderProof(o){
+ if(o?.tags?.includes(LOCAL_ORDER_TAG)&&o.localLedger)return localProof(o);
  if(!o?.tags?.includes(ORDER_TAG)||!o.lineItems?.nodes?.length||o.lineItems.pageInfo?.hasNextPage)return null;
  const active=o.lineItems.nodes.filter(l=>l.currentQuantity!==0),lines=active.length?active:o.lineItems.nodes;
  const preorders=lines.filter(l=>planRate(l)!==null&&(!l.product||l.product.tags?.includes(PRODUCT_TAG)));
@@ -212,9 +220,11 @@ export function orderProof(o){
 export function isDevelopmentTestOrder(order){return order?.test===true&&order.developmentStore===true;}
 export function financials(o,{allowDevelopmentTest=false}={}){
  const proof=o.lineItems?orderProof(o):null;
- if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof)throw Error('Order is not a native preorder checkout.');
+ const local=o.localLedger?localFinancials(o,{allowDevelopmentTest}):null;
+ if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof&&!local)throw Error('Order is not a verified preorder.');
  const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet),currency=o.totalPriceSet.shopMoney.currencyCode;
  const mixed=!!proof?.mixed||o.tags.includes('aura-preorder-mixed');
+ if(local)return {currency,original,total,received,outstanding,required:local.ledger.requiredAdvance,verified:local.verified,mixed,review:local.review,mode:'manual',localReceived:local.net,localOutstanding:local.outstanding,localReconciled:local.reconciled,overdue:local.overdue};
  const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*(l.currentQuantity??l.quantity??1)/(l.quantity||1)*planRate(l)/100),0):null;
  // Shopify's financial status confirms the checkout result. The line estimate is not
  // a replacement for Shopify's tax, shipping or native payment schedules.
@@ -242,7 +252,7 @@ const orderDisplayFields=[
 export async function getOrder(id,api=admin,{display=false,editing=false}={}){
  gid(id,'Order');
  const {order,shop}=await api('query NativePreorder($id:ID!){shop{plan{partnerDevelopment}} order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value}':'')+'}}',{id});
- if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');
+ if(!orderProof(order)&&!(order?.tags?.includes(ORDER_TAG)&&order.tags.includes(LOCAL_ORDER_TAG)&&order.localLedger))throw Error('Preorder order is missing or its classification requires review.');
  return order.test?{...order,developmentStore:shop?.plan?.partnerDevelopment===true}:order;
 }
 export const isWorkflowTag=tag=>/^aura-preorder(?:[-_]|$)/i.test(tag);
