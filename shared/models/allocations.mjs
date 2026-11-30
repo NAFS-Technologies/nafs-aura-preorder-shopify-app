@@ -12,7 +12,7 @@ export async function allocations(api=admin){
 }
 export function allocationBalance(items,{orderId,lineId,purchaseId,variantId,required,received}){
  const matching=items.filter(a=>!a.releasedAt&&(orderId?a.orderId===orderId&&a.lineId===lineId:a.purchaseId===purchaseId&&a.variantId===variantId));
- const booked=matching.reduce((n,a)=>n+a.quantity,0),applied=matching.reduce((n,a)=>n+a.received,0);
+ const booked=matching.reduce((n,a)=>n+a.quantity-(orderId?(a.failed||0):0),0),applied=matching.reduce((n,a)=>n+a.received,0);
  if(applied>received)throw Error('Received quantities changed outside shipments. Reconcile the order before allocating.');
  const manual=received-applied;
  return {booked,applied,manual,available:Math.max(0,required-manual-booked),overbooked:Math.max(0,manual+booked-required)};
@@ -51,11 +51,11 @@ export async function changeAllocation(action,expected,api=admin){
  // The edited allocation keeps its existing receipts in the manual baseline.
  const demand=allocationBalance(without,{orderId:order.id,lineId:item.line.id,required:item.required,received:item.received-(previous?.received||0)});
  const supply=allocationBalance(without,{purchaseId:po.id,variantId:poLine.id,required:poLine.quantity,received:poLine.received-(previous?.received||0)});
- if(demand.overbooked||amount>demand.available)throw Error('Allocation exceeds the unallocated quantity on this order line.');
+ if(demand.overbooked||amount-(previous?.failed||0)>demand.available)throw Error('Allocation exceeds the unallocated quantity on this order line.');
  if(supply.overbooked||amount>supply.available)throw Error('Allocation exceeds the unallocated quantity on this purchase order.');
- if(amount<(previous?.received||0)||amount<reservedQuantity(shipments,action.id))throw Error('Allocation cannot be reduced below received or shipment quantities.');
+ if(amount<(previous?.received||0)+(previous?.failed||0)||amount<reservedQuantity(shipments,action.id))throw Error('Allocation cannot be reduced below received or shipment quantities.');
  if(!previous&&state.allocations.length>=3000)throw Error('Allocation register is full. Export and reconcile before continuing.');
- next={id:action.id,purchaseId:po.id,variantId:poLine.id,orderId:order.id,lineId:item.line.id,quantity:amount,received:previous?.received||0,orderName:cleanText(order.name,60),title:cleanText(item.line.title,255),currency:financials(order).currency,createdAt:previous?.createdAt||at,updatedAt:at,releasedAt:null};
+ next={id:action.id,purchaseId:po.id,variantId:poLine.id,orderId:order.id,lineId:item.line.id,quantity:amount,received:previous?.received||0,failed:previous?.failed||0,orderName:cleanText(order.name,60),title:cleanText(item.line.title,255),currency:financials(order).currency,createdAt:previous?.createdAt||at,updatedAt:at,releasedAt:null};
  // One CAS transaction locks global demand, PO supply, shipment reservations and order receipts.
  await atomicWrite(api,[privateWrite(owner,field,{...state,allocations:previous?state.allocations.map(a=>a.id===next.id?next:a):[...state.allocations,next]}),privateWrite(owner,poField,po),privateWrite(owner,shipmentField,shipmentState(shipmentField.value)),operationWrite(order,operationsState(order))]);
  return next;

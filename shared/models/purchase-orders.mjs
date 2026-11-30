@@ -153,6 +153,15 @@ export async function changePurchase(id,action,expected,api=admin){
   const lines=[...order.lines];
   lines[index]={...line,received};
   next={...order,lines,lastReceivedAt:now};
+ }else if(action.kind==='costs'){
+  if(!order.orderedAt||order.cancelledAt)throw Error('Confirm costs on an ordered purchase order.');
+  if(!clean(action.note,500))throw Error('Add the invoice reference or reason for confirming costs.');
+  if(!Array.isArray(action.lines)||action.lines.length!==order.lines.length||new Set(action.lines.map(l=>l.id)).size!==order.lines.length)throw Error('Enter final unit costs for every purchase line.');
+  const lines=order.lines.map(line=>{const input=action.lines.find(l=>l.id===line.id);if(!input)throw Error('Purchase cost line is missing.');return {...line,unitCost:cost(input.unitCost,order.currency,'unit cost')};});
+  const shipping=cost(action.shipping,order.currency,'supplier shipping'),tax=cost(action.tax,order.currency,'supplier tax');
+  if(shipping===null||tax===null||lines.some(l=>l.unitCost===null))throw Error('Enter all final costs, including zero where none applies.');
+  next={...order,lines,shipping,tax,costsFinalAt:now,costEvents:[...(order.costEvents||[]),{at:now,note:clean(action.note,500),before:{lines:order.lines.map(l=>({id:l.id,unitCost:l.unitCost})),shipping:order.shipping,tax:order.tax}}].slice(-50)};
+  purchaseTotals(next);
  }else if(action.kind==='cancel'){
   if(!['Draft','Ordered'].includes(status))throw Error('A purchase order with received items cannot be cancelled.');
   next={...order,cancelledAt:now};
