@@ -2,6 +2,7 @@ import {admin,csvCell,currencyDigits,toMinor} from './shopify.mjs';
 import {atomicWrite,privateWrite,readPrivate} from './storage.mjs';
 import {collectReport,reportWindow} from './native-report.mjs';
 import {PRODUCT_TAG} from './store-v2.mjs';
+import {SUPPLIERS_KEY,supplierState,recordIdPattern} from './suppliers.mjs';
 
 const prefix='purchase_order_v1_';
 const idPattern=/^[a-f0-9]{32}$/;
@@ -37,7 +38,7 @@ const decimal=(amount,currency)=>amount===null?'':(amount/10**currencyDigits(cur
 
 export function purchaseDraft(order){
  const {currency,supplier,destination,arrival,reference,terms,note,shipping,tax,lines}=order;
- return {currency,supplier,destination,arrival,reference,terms,note,shipping:decimal(shipping,currency),tax:decimal(tax,currency),
+ return {currency,supplier,...(order.supplierId?{supplierId:order.supplierId}:{}),destination,arrival,reference,terms,note,shipping:decimal(shipping,currency),tax:decimal(tax,currency),
   lines:lines.map(({id,title,variant,sku,quantity,unitCost,source})=>({
    id,title,variant,sku,quantity:String(quantity),unitCost:decimal(unitCost,currency),...(source?{source}:{})
   }))};
@@ -57,7 +58,8 @@ function normalizeDraft(input){
   return {id:line.id,title,variant,sku,quantity:quantity(line.quantity,'Quantity for '+label,1,1000000),
    unitCost:cost(line.unitCost,currency,'unit cost for '+label),received:0,...(source?{source:{from:source.from,to:source.to}}:{})};
  });
- return {currency,lines,supplier:clean(input.supplier,160),destination:clean(input.destination,300),arrival:dateOnly(input.arrival),
+ if(input.supplierId&&!recordIdPattern.test(input.supplierId))throw Error('Choose a saved supplier.');
+ return {currency,lines,...(input.supplierId?{supplierId:input.supplierId}:{}),supplier:clean(input.supplier,160),destination:clean(input.destination,300),arrival:dateOnly(input.arrival),
   reference:clean(input.reference,120),terms:clean(input.terms,500),note:clean(input.note,1000),
   shipping:cost(input.shipping,currency,'shipping cost'),tax:cost(input.tax,currency,'tax')};
 }
@@ -115,9 +117,16 @@ export async function savePurchase(id,input,expected=null,api=admin){
  if(order&&purchaseStatus(order)!=='Draft')throw Error('Only draft purchase orders can be edited.');
  if(order&&JSON.stringify(purchaseDraft(order))===JSON.stringify(purchaseDraft(draft)))return order;
  if(digest!==expected)throw Error('This purchase order changed elsewhere. Refresh before saving.');
+ let supplierField=null;
+ if(draft.supplierId){
+  const result=await readPrivate(api,[SUPPLIERS_KEY]);supplierField=result.fields[0];
+  const supplier=supplierState(supplierField.value).suppliers.find(s=>s.id===draft.supplierId);
+  if(!supplier||supplier.archivedAt)throw Error('Choose an active supplier.');
+  draft.supplier=supplier.name;
+ }
  const now=new Date().toISOString();
  const saved={version:1,id,...draft,createdAt:order?.createdAt||now,updatedAt:now,orderedAt:null,lastReceivedAt:null,cancelledAt:null};
- await atomicWrite(api,[privateWrite(owner,field,saved)]);
+ await atomicWrite(api,[privateWrite(owner,field,saved),...(supplierField?[privateWrite(owner,supplierField,supplierField.value)]:[])]);
  return saved;
 }
 export async function changePurchase(id,action,expected,api=admin){
