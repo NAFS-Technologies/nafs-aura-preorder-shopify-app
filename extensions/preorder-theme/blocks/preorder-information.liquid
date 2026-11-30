@@ -2,7 +2,12 @@
 {% if product and product.tags contains 'aura-preorder-v2' and preorder.version == 2 and preorder.enabled %}
   <div class="aura-preorder-information" {{ block.shopify_attributes }}>
     <p><strong>{{ block.settings.heading | escape }}</strong></p>
-    <p>{{ preorder.rate | escape }}% advance at checkout.</p>
+    {% if preorder.paymentMode == 'manual' %}
+      <p>This preorder uses manual payment. Checkout shows the full order total.</p>
+      <p>Pay the agreed {{ preorder.rate | escape }}% advance using the manual payment instructions shown after checkout. Your preorder is confirmed after staff verify the payment.</p>
+    {% else %}
+      <p>{{ preorder.rate | escape }}% advance at checkout.</p>
+    {% endif %}
     {% if preorder.arrival != blank %}
       <p>Expected arrival: {{ preorder.arrival | escape }}</p>
     {% endif %}
