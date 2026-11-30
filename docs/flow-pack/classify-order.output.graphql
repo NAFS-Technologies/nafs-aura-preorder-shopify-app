@@ -1,0 +1,7 @@
+type Output {
+  nativeOrder: Boolean!
+  manualOrder: Boolean!
+  mixed: Boolean!
+  needsReview: Boolean!
+  classification: String!
+}

@@ -11,7 +11,7 @@ function fixture({saved=null,digest=null,config=configuration,store=shop,errors=
  const writes=[];
  const api=async(q,variables)=>{
   if(q.includes('query AcceptanceStore'))return {shop:store,currentAppInstallation:{accessScopes:scopes.map(handle=>({handle}))}};
-  if(q.includes('query PrivateState'))return {currentAppInstallation:{id:'gid://shopify/AppInstallation/1',f0:q.includes('store_v2_settings')?{value:JSON.stringify(config),compareDigest:'settings'}:saved?{value:JSON.stringify(saved),compareDigest:digest}:null}};
+  if(q.includes('query PrivateState'))return {currentAppInstallation:{id:'gid://shopify/AppInstallation/1',f0:q.includes('local_payment_settings_v1')?null:q.includes('store_v2_settings')?{value:JSON.stringify(config),compareDigest:'settings'}:saved?{value:JSON.stringify(saved),compareDigest:digest}:null}};
   if(q.includes('mutation Atomic')){writes.push(variables.input);return {metafieldsSet:{metafields:[],userErrors:errors}};}
   throw Error(q);
  };
@@ -40,6 +40,13 @@ test('each payment journey requires its own attested evidence',()=>{
  assert.equal(acceptanceSummary(record,context).ready,false);
  record.results['native:classification']={...evidence,result:'Failed'};
  assert.equal(acceptanceSummary(record,context).rows.find(row=>row.id==='classification').state,'Failed');
+});
+test('manual payment instructions and deadlines invalidate earlier evidence',()=>{
+ const record={results:{'manual:manual-checkout':evidence}};
+ for(const localPaymentSettings of [{enabled:true},{deadlineHours:48},{instructions:'Use the verified bank reference.'}]){
+  const next=acceptanceContext(shop,scopes,{...configuration,localPaymentSettings});
+  assert.equal(acceptanceSummary(record,next,'manual').rows[0].state,'Recheck required');
+ }
 });
 test('saving an observation records attestation and uses Shopify compare-and-set',async()=>{
  const f=fixture(),initial=await getAcceptance(f.api);

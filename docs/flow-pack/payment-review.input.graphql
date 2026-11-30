@@ -1,0 +1,14 @@
+{
+  scheduledAt
+  getOrderData {
+    id
+    createdAt
+    test
+    cancelledAt
+    tags
+    displayFinancialStatus
+    paymentTerms {
+      paymentSchedules { dueAt completedAt }
+    }
+  }
+}

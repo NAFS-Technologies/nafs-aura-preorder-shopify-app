@@ -1,0 +1,10 @@
+{
+  getOrderData {
+    id
+    test
+    cancelledAt
+    tags
+    exportQueue { value }
+    exportReceipt { value }
+  }
+}

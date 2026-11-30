@@ -1,0 +1,16 @@
+{
+  order {
+    id
+    test
+    cancelledAt
+    lineItems {
+      quantity
+      currentQuantity
+      sellingPlan { name sellingPlanId }
+      product {
+        tags
+        auraPreorderV2 { value }
+      }
+    }
+  }
+}
