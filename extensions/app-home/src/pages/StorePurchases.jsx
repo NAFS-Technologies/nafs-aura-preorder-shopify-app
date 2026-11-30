@@ -13,6 +13,7 @@ import {
 } from '../ui/Native.jsx';
 import {formatCalendarDate,formatDate,matchAny} from '../ui/presentation.mjs';
 import {ConfirmDialog} from './StoreCatalog.jsx';
+import {suppliers} from '../../../../shared/models/suppliers.mjs';
 
 const root='/procurement';
 const views=['All','Draft','Ordered','Partially received','Received','Cancelled'];
@@ -55,6 +56,7 @@ export function PurchasesV2(){
  return <s-page heading="Purchase orders" inlineSize="large">
   <Button slot="primary-action" primary href={root+'/new'}>Create purchase order</Button>
   <Button slot="secondary-actions" href={root+'/requirements'}>Purchase requirements</Button>
+  <Button slot="secondary-actions" href={root+'/suppliers'}>Suppliers</Button>
   <Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button>
   <ErrorBanner error={res.error}/>
   <LocalTable label="Purchase orders" busy={res.loading} error={!!res.error} hiddenColumns={hidden} resetKey={JSON.stringify([view,query,supplier,destination,sort])}
@@ -151,11 +153,11 @@ function DraftPrices({draft,change}){
   </s-stack>
  </s-section>;
 }
-function PurchaseVariantPicker({existing,onAdd,onClose}){
+export function PurchaseVariantPicker({existing,onAdd,onClose,limitOverride=PURCHASE_LINE_LIMIT}){
  const modal=useRef(null);
  const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[selected,setSelected]=useState([]);
  const list=usePagedList(after=>listPurchaseVariants(after,search),'purchase-variants:'+search);
- const limit=PURCHASE_LINE_LIMIT-existing.length;
+ const limit=limitOverride-existing.length;
  useEffect(()=>{modal.current?.showOverlay?.();},[]);
  useEffect(()=>{const timer=setTimeout(()=>setSearch(query.trim()),300);return()=>clearTimeout(timer);},[query]);
  return <s-modal id="purchase-variant-picker" ref={modal} heading="Add preorder variants" size="large" onAfterHide={onClose}>
@@ -194,6 +196,7 @@ function PurchaseVariantPicker({existing,onAdd,onClose}){
 }
 function PurchaseEditor({initial,record=null,onSaved=()=>{}}){
  const loc=useLocation(),task=useTask(),[draft,setDraft]=useState(initial),[action,setAction]=useState(null);
+ const directory=useReadList(suppliers,'suppliers');
  const [browsing,setBrowsing]=useState(false);
  const [id]=useState(()=>record?.order.id||crypto.randomUUID().replace(/-/g,''));
  const isNew=!record,dirty=JSON.stringify(draft)!==JSON.stringify(initial);
@@ -218,7 +221,12 @@ function PurchaseEditor({initial,record=null,onSaved=()=>{}}){
   <ErrorBanner error={task.error}/>
   <s-stack gap="base">
    <ResponsiveGrid columns="1fr 1fr" breakpoint={450}>
-    <s-section heading="Supplier"><Field label="Supplier name" value={draft.supplier} onChange={value=>change('supplier',value)}/></s-section>
+    <s-section heading="Supplier"><s-stack gap="base"><ErrorBanner error={directory.error}/>
+     <Select label="Saved supplier" value={draft.supplierId||''} disabled={directory.loading||!!directory.error||task.busy} options={[{value:'',label:'Enter supplier details'},...(directory.data?.suppliers||[]).filter(s=>!s.archivedAt||s.id===draft.supplierId).map(s=>({value:s.id,label:s.name}))]} onChange={supplierId=>{
+      const supplier=directory.data?.suppliers.find(s=>s.id===supplierId);
+      setDraft(old=>({...old,supplierId,supplier:supplier?.name||old.supplier,terms:supplier?.terms||old.terms}));
+     }}/><Field label="Supplier name" value={draft.supplier} disabled={!!draft.supplierId} onChange={value=>change('supplier',value)}/>
+     <s-link href="/procurement/suppliers">Manage suppliers</s-link></s-stack></s-section>
     <s-section heading="Destination"><Field label="Destination name or address" value={draft.destination} onChange={value=>change('destination',value)}/></s-section>
    </ResponsiveGrid>
    <s-stack gap="base">
