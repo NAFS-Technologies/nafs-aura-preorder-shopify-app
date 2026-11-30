@@ -1,8 +1,8 @@
-import {admin,mutation,cents,format,csvCell,toMinor} from './shopify.mjs';
+import {admin,mutation,cents,format,csvCell,toMinor,currencyDigits} from './shopify.mjs';
 import {atomicWrite,readPrivate,privateWrite} from './storage.mjs';
 import {orderQuery,productSort,plainDescription} from './native-report.mjs';
 import {progressRecord} from './customer-progress.mjs';
-import {localProof,localFinancials,LOCAL_ORDER_TAG} from './local-ledger.mjs';
+import {localProof,localFinancials,localPaymentGuards,LOCAL_ORDER_TAG} from './local-ledger.mjs';
 export const PRODUCT_TAG='aura-preorder-v2',ORDER_TAG='aura-preorder-order-v2',EXPORT_TAG='aura-preorder-export-v2',NS='custom',PRODUCT_KEY='aura_preorder_v2',COLLECTION_KEY='aura_preorder_campaign_v2',ORDER_KEY='aura_preorder_order_v2';
 const SETTINGS='store_v2_settings',COLLECTIONS='store_v2_collections';
 export const STATES=['Pending','Request confirmed','Confirmed','Arrived','Delivered','Cancelled'];
@@ -278,13 +278,13 @@ export function transitionAllowed(o,target){const from=orderStatus(o);return ['C
 export async function setOrderStatus(id,target,api=admin){
  const o=await getOrder(id,api),old=orderConfig(o);if(!transitionAllowed(o,target))throw Error('Only the next operational status is allowed after advance verification.');
  const at=new Date().toISOString(),next={...old,version:2,stage:target,events:[...(old.events||[]),{from:orderStatus(o),to:target,at}].slice(-100)};
- await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config),customerProgressField(o,target,at)]);return target;
+ await atomicWrite(api,[jsonField(o.id,ORDER_KEY,next,o.config),customerProgressField(o,target,at),...localPaymentGuards(o)]);return target;
 }
-export function exportSummary(o){const f=financials(o);return JSON.stringify([o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding]);}
+export function exportSummary(o){const f=financials(o),base=[o.id,orderStatus(o),o.cancelledAt,f.total,f.received,f.outstanding];return JSON.stringify(f.mode==='manual'?[...base,f.mode,f.localReceived,f.localOutstanding,readJson(o.localLedger)?.revision]:base);}
 export function exportRevision(o){return JSON.stringify([exportSummary(o),o.lineItems.nodes.map(l=>[l.id,l.currentQuantity,l.sku,l.vendor,l.discountedTotalSet?.shopMoney?.amount])]);}
 export function exportRowsV2(o){
  const f=financials(o),s=orderStatus(o),revision=exportRevision(o);
- const proof=orderProof(o);if(proof.mixed)throw Error('Mixed preorder and ready-stock order requires manual review before export.');return proof.lines.map((l,i)=>({order:o.name,orderId:o.id,lineKey:l.id,revision,status:s,vendor:l.vendor||'',sku:l.sku||'',product:l.title,variant:l.variantTitle||'',quantity:l.currentQuantity??l.quantity,currency:f.currency,unitPrice:l.originalUnitPriceSet.shopMoney.amount,lineTotal:l.discountedTotalSet.shopMoney.amount,advanceReceived:i===0?o.netPaymentSet.shopMoney.amount:'',balance:i===0?o.totalOutstandingSet.shopMoney.amount:'',createdAt:o.createdAt}));
+ const proof=orderProof(o);if(!proof||proof.mixed||f.review)throw Error('Review preorder classification and payment before export.');const digits=currencyDigits(f.currency);return proof.lines.map((l,i)=>({order:o.name,orderId:o.id,lineKey:l.id,revision,status:s,vendor:l.vendor||'',sku:l.sku||'',product:l.title,variant:l.variantTitle||'',quantity:l.currentQuantity??l.quantity,currency:f.currency,unitPrice:l.originalUnitPriceSet.shopMoney.amount,lineTotal:l.discountedTotalSet.shopMoney.amount,advanceReceived:i===0?o.netPaymentSet.shopMoney.amount:'',balance:i===0?o.totalOutstandingSet.shopMoney.amount:'',paymentMode:f.mode||'native',localReceived:i===0&&f.mode==='manual'?(f.localReceived/10**digits).toFixed(digits):'',localBalance:i===0&&f.mode==='manual'?(f.localOutstanding/10**digits).toFixed(digits):'',localReconciled:i===0&&f.mode==='manual'?String(f.localReconciled):'',createdAt:o.createdAt}));
 }
 export function csvV2(orders){const rows=orders.flatMap(exportRowsV2);if(!rows.length)return '';return [Object.keys(rows[0]).map(csvCell).join(','),...rows.map(r=>Object.values(r).map(csvCell).join(','))].join('\r\n');}
 // Export is orthogonal to lifecycle. Flow receives a compact immutable snapshot, then
@@ -372,7 +372,7 @@ export async function reopenCampaign(id,expectedDigest,api=admin){
 }
 
 function customerProgressField(order,stage,at){
- return {ownerId:order.id,namespace:'$app',key:'preorder_progress',type:'json',value:JSON.stringify(progressRecord(stage,at)),compareDigest:order.customerProgress?.compareDigest??null};
+ return {ownerId:order.id,namespace:'$app',key:'preorder_progress',type:'json',value:JSON.stringify(progressRecord(stage,at,order.customerProgress)),compareDigest:order.customerProgress?.compareDigest??null};
 }
 export async function publishCustomerProgress(id,api=admin){
  const o=await getOrder(id,api),f=financials(o);

@@ -15,7 +15,7 @@ direct_api_mode = "online"
 embedded_app_direct_api_access = true
 
 [access_scopes]
-scopes = "read_products,write_products,read_inventory,read_customers,read_orders,read_all_orders,write_orders,read_payment_terms,read_purchase_options,write_purchase_options,read_publications,write_publications"
+scopes = "read_products,write_products,read_inventory,read_customers,read_orders,read_all_orders,write_orders,read_payment_terms,read_purchase_options,write_purchase_options,read_publications,write_publications,customer_read_orders,customer_write_orders"
 optional_scopes = ["read_locations", "write_merchant_managed_fulfillment_orders", "write_order_edits", "write_returns"]
 
 [auth]
@@ -27,3 +27,20 @@ name = "Preorder progress"
 description = "Customer-safe last merchant progress update; no payment data or internal notes"
 type = "json"
 access.customer_account = "read"
+
+[order.metafields.app.preorder_request]
+name = "Preorder cancellation request"
+description = "Customer-authored request for merchant review; not cancellation or payment authority"
+type = "json"
+access.customer_account = "read_write"
+
+[order.metafields.app.preorder_request_response]
+name = "Preorder request response"
+description = "Merchant response; does not cancel or refund an order"
+type = "json"
+access.customer_account = "read"
+
+[order.metafields.app.preorder_local_payments_v1]
+name = "Local preorder receipt ledger"
+description = "Private staff-verified transfers; not Shopify payment authority"
+type = "json"

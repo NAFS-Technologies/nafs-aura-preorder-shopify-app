@@ -6,6 +6,7 @@ import {readPrivate} from './storage.mjs';
 import {SUPPLIERS_KEY,supplierState} from './suppliers.mjs';
 import {ALLOCATIONS_KEY,SHIPMENTS_KEY,allocationState,shipmentState} from './procurement-state.mjs';
 import {shipmentCosts} from './shipments.mjs';
+import {operationsState} from './operations.mjs';
 export const BUSINESS_PRODUCTS_QUERY='query BusinessProductCampaigns($ids:[ID!]!){nodes(ids:$ids){... on Product{id config:metafield(namespace:"custom",key:"aura_preorder_v2"){value}}}}';
 const DAY=86400000;
 const safe=n=>{if(!Number.isSafeInteger(n))throw Error('Reporting amount exceeds the safe numeric range.');return n;};
@@ -91,6 +92,7 @@ export function summarizeBusiness({orders,purchases,allocations,shipments,suppli
    for(const row of groups){row.orders.add(order.id);if(f.verified)row.verifiedOrders.add(order.id);row.units+=units;if(value===null)row.unknownValueLines++;else row.lineValue=safe(row.lineValue+value);}
    let missing=value===null?'Changed or unavailable line value':order.taxesIncluded!==false?'Tax-inclusive or unavailable tax treatment':f.original!==f.total||['REFUNDED','PARTIALLY_REFUNDED'].includes(order.displayFinancialStatus)?'Edited or refunded order':null;
    if(!missing&&(links.some(a=>a.variantId!==line.variant?.id)||links.reduce((n,a)=>n+a.quantity-(a.failed||0),0)!==units))missing='Incomplete allocation coverage';
+   if(!missing&&links.reduce((n,a)=>n+a.received,0)!==(operationsState(order).receipts.find(r=>r.lineId===line.id)?.quantity||0))missing='Receipt totals require reconciliation';
    if(!missing&&sources.some(s=>!s||s.cost===null))missing=sources.find(s=>!s||s.cost===null)?.reason||'Missing cost source';
    if(!missing&&sources.some(s=>s.currency!==f.currency))missing='Different sales and cost currencies';
    if(missing){coverage.missing[missing]=(coverage.missing[missing]||0)+1;continue;}

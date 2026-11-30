@@ -7,7 +7,7 @@
 - Customer data uses tagged preorder **creation date** in an explicit UTC window (maximum 366 days). Supplier performance uses the PO's **ordered date** in the same window. These are different cohorts and are labeled.
 - Native order lists are fully paginated. Missing pages, repeated cursors and excessive volume fail the report rather than showing page totals. At most 150 detailed orders are processed interactively; choose a smaller window above this limit.
 - Full details are reread for financial and line classification. Test, cancelled and review orders are excluded. Unreadable order details are counted and listed, with an explicit partial-coverage warning. Missing cost sources and timing samples are separately reported.
-- Allocation, shipment and supplier compare digests are checked again after loading the report. Concurrent procurement changes reject the view and request refresh. Shopify does not expose one atomic snapshot across native order/payment reads, so this is a current operational report, not a closed accounting period.
+- Allocation, shipment and supplier compare digests are checked again after loading the report. Every actual purchase-order action increments the allocation registry's revision, including invoice cost corrections and direct receipts. This is necessary because compare digests hash content; rewriting an unchanged register does not invalidate a report. Concurrent procurement changes reject the view and request refresh. Shopify does not expose one atomic snapshot across native order/payment reads, so this is a current operational report, not a closed accounting period.
 - Campaign cohorts use **current product assignment**, including unassigned and unavailable buckets. They are not historical marketing attribution. An order may touch several campaigns; touched-order counts are not additive across campaigns.
 
 ## Cash and order value
@@ -16,7 +16,7 @@ Shopify order value, native net cash collected and native outstanding amounts re
 
 ## Landed contribution
 
-A product line is costed only when its complete current quantity is covered by concrete allocation links, and every source allocation is covered by non-cancelled shipment manifests. The source PO must contain every unit cost, shipping and tax amount. Shipment freight, duties and other costs must also be entered. Zero is valid; blank is unknown. Sales and every source cost must use the same currency.
+A product line is costed only when its complete current quantity is covered by concrete allocation links, and every source allocation is covered by non-cancelled shipment manifests. Current customer receipt totals must agree with the linked shipment receipts; later manual corrections or unrelated receipts are reported as reconciliation exclusions. The source PO must contain every unit cost, shipping and tax amount. Shipment freight, duties and other costs must also be entered. Zero is valid; blank is unknown. Sales and every source cost must use the same currency.
 
 Supplier overhead is allocated by ordered unit count across the whole PO, including unallocated supply. Shipment overhead is allocated by shipped unit count across its full manifest. The largest-remainder method conserves exact integer minor units, with deterministic ID tie breaks. Costs include original damaged/missing source units plus replacements, avoiding understated replacement cost. Allocation failures free demand but retain source cost and supply history.
 
@@ -36,6 +36,6 @@ The directory/register limits are upper record-count limits, not guaranteed capa
 
 ## Verification
 
-Automated tests cover minor-unit conservation (including large amounts), manual/native reconciliation deduplication, final-cost and delivery gates, incomplete/cross-currency/tax/edit exclusions, loss plus replacement costs, current campaign grouping, supplier timing samples, absence of raw customer PII in outputs, and explicit unreadable-order coverage. Platform operations and components are checked against Shopify API version 2026-07 with the AI Toolkit.
+Automated tests cover minor-unit conservation (including large amounts), manual/native reconciliation deduplication, final-cost and delivery gates, incomplete/cross-currency/tax/edit exclusions, loss plus replacement costs, current campaign grouping, supplier timing samples, absence of raw customer PII in outputs, explicit unreadable-order coverage, and concurrent invoice revisions. The persistence test double uses content hashes and cloned read snapshots rather than increasing a digest for unchanged writes. Platform operations and components are checked against Shopify API version 2026-07 with the AI Toolkit.
 
 References: [Admin nodes query](https://shopify.dev/docs/api/admin-graphql/2026-07/queries/nodes), [Product metafields](https://shopify.dev/docs/api/admin-graphql/2026-07/queries/product), [metafieldsSet](https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/metafieldsSet).

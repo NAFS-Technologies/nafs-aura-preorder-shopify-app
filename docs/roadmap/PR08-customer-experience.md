@@ -29,7 +29,7 @@ type = "json"
 access.customer_account = "read"
 ```
 
-The Customer API `order` and `OrderPaymentInformation` require `customer_read_orders`; use that supported scope. Shopify's metafield-write guide additionally documents `customer_read_customers` and `customer_write_customers` for CUSTOMER-resource writes. It does not define a `customer_write_orders` scope. Do not invent that scope. Order metafield writes require the resource's available access and a definition granting customer-account read/write. Verify installed-store scope approval and protected customer data access in the development-store gate. No network_access capability, server, token store, or Plus dependency is introduced. The `shopify://customer-account/api/2026-10/graphql.json` protocol supplies authentication automatically.
+The app declares `customer_read_orders` and `customer_write_orders` for the Customer Account API Order resource, as listed in Shopify's [access-scope reference](https://shopify.dev/docs/api/usage/access-scopes). `metafieldsSet` write access follows the resource type of `ownerId`; the request definition must also grant customer-account read/write. Customer-profile write scopes are not requested for this order-only feature. Verify installed-store scope approval and protected customer data access in the development-store gate. No network_access capability, server, token store, or Plus dependency is introduced. The `shopify://customer-account/api/2026-10/graphql.json` protocol supplies authentication automatically.
 
 ## Verification and release gate
 

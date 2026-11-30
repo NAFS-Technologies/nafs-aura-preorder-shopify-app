@@ -1,6 +1,6 @@
 # Reconciliation and expiry review (PR03)
 
-The payment worklist reads current Shopify order state and the private local receipt ledger on demand. Its page-local states are Awaiting advance, Expiry review, Balance due, Ready to mark paid, Needs reconciliation, Reconciled, Cancelled and Unreadable ledger. Pagination is explicit; counts are never presented as store-wide totals.
+The payment worklist reads current Shopify order state and the private local receipt ledger on demand. Its page-local states are Awaiting advance, Expiry review, Balance due, Ledger fully received, Needs reconciliation, Reconciled, Cancelled and Unreadable ledger. Pagination is explicit; counts are never presented as store-wide totals.
 
 An expired deadline is a **review flag**. App Home cannot run while closed, and an unpaid Shopify status does not prove a local bank/mobile-wallet transfer did not arrive. Verify provider records and any receipt that is pending review before cancelling in Shopify. Aura does not automatically discard external money, refund funds or email customers.
 

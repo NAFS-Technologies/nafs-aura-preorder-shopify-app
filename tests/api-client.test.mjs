@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAdminClient,subscribeAdminWrites} from '../shared/models/shopify.mjs';
+const response=(data,errors,status=200)=>({ok:status===200,status,json:async()=>({data,errors})});
+test('only explicit throttled reads retry, with bounded backoff',async()=>{const delays=[];let calls=0;const api=createAdminClient({request:async()=>++calls<3?response(null,[{extensions:{code:'THROTTLED'},message:'Throttled'}]):response({shop:{id:'1'}}),wait:async n=>delays.push(n)});assert.deepEqual(await api('query Shop{shop{id}}'),{shop:{id:'1'}});assert.equal(calls,3);assert.deepEqual(delays,[500,1000]);});
+test('mutation and transport errors never blindly retry; mutations invalidate reads',async()=>{let calls=0,invalidated=0;const unsubscribe=subscribeAdminWrites(()=>invalidated++);try{const api=createAdminClient({request:async()=>{calls++;return response(null,[{extensions:{code:'THROTTLED'},message:'Throttled'}]);},wait:async()=>assert.fail('must not wait')});await assert.rejects(()=>api('mutation Save{save{id}}'),/Throttled/);assert.equal(calls,1);assert.equal(invalidated,1);const network=createAdminClient({request:async()=>{calls++;throw Error('unknown result');}});await assert.rejects(()=>network('mutation Save{save{id}}'),/unknown/);assert.equal(calls,2);}finally{unsubscribe();}});

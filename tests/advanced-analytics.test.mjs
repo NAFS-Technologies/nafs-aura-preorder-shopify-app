@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {apportionMinor,cashBuckets,landedCosts,summarizeBusiness,businessAnalytics,BUSINESS_PRODUCTS_QUERY} from '../shared/models/advanced-analytics.mjs';
 import {ALLOCATIONS_KEY,SHIPMENTS_KEY} from '../shared/models/procurement-state.mjs';
-import {purchaseKey} from '../shared/models/purchase-orders.mjs';
+import {purchaseKey,changePurchase,getPurchase} from '../shared/models/purchase-orders.mjs';
 import {procurementStore,purchaseId,variantId,nativeOrder,money} from './helpers/procurement-store.mjs';
 const aId='c'.repeat(32),sId='d'.repeat(32),campaignId='gid://shopify/Collection/1';
 function data(){
@@ -27,6 +27,7 @@ test('contribution is estimated until all source costs, receipts, native payment
  assert.equal(first.campaigns[0].title,'Winter');assert.equal(first.products[0].units,2);assert.equal(first.coverage.costedUnits,2);
  const order=d.orders[0];order.displayFinancialStatus='PAID';order.netPaymentSet=money('100');order.totalOutstandingSet=money('0');order.config={value:JSON.stringify({version:2,stage:'Delivered',events:[{to:'Confirmed',at:'2026-11-26T00:00:00Z'},{to:'Arrived',at:'2026-11-28T00:00:00Z'},{to:'Delivered',at:'2026-11-29T00:00:00Z'}]})};
  d.purchases[0].costsFinalAt='2026-11-29';d.purchases[0].lines[0].received=2;d.purchases[0].lastReceivedAt='2026-11-28T00:00:00Z';d.allocations[0].received=2;d.shipments[0].lines[0].received=2;d.shipments[0].closedAt='2026-11-28T00:00:00Z';
+ order.operations={value:JSON.stringify({version:1,receipts:[{lineId:order.lineItems.nodes[0].id,quantity:2}],events:[],issues:[]})};
  assert.equal(summarizeBusiness(d).totals[0].realizedLines,0,'uninvoiced carrier remains estimate');
  d.shipments[0].costsFinalAt='2026-11-29';const final=summarizeBusiness(d);
  assert.equal(final.totals[0].realizedContribution,5500);assert.equal(final.totals[0].estimatedLines,0);
@@ -44,8 +45,17 @@ test('damaged source units remain in cost when replacement allocations satisfy t
  d.allocations[0].received=1;d.allocations[0].failed=1;d.allocations.push({...d.allocations[0],id:replacement,quantity:1,received:1,failed:0});
  d.shipments[0].lines[0].received=1;d.shipments[0].lines[0].damaged=1;d.shipments[0].closedAt='2026-11-28';
  d.shipments.push({id:'f'.repeat(32),currency:'BDT',costs:{freight:100,duty:0,other:0},closedAt:'2026-11-29',lines:[{allocationId:replacement,quantity:1,received:1,damaged:0,shortage:0}]});
+ d.orders[0].operations={value:JSON.stringify({version:1,receipts:[{lineId:d.orders[0].lineItems.nodes[0].id,quantity:2}],events:[],issues:[]})};
  const report=summarizeBusiness(d);assert.equal(report.coverage.costedUnits,2);assert.equal(report.totals[0].landedCost,6400);assert.equal(report.totals[0].estimatedContribution,3600);
  const cost=landedCosts(d.purchases,d.allocations,d.shipments);assert.equal(cost.get(aId).cost+cost.get(replacement).cost,6400);
+});
+test('cost coverage excludes customer receipts that disagree with shipment source receipts',()=>{
+ const d=data();d.allocations[0].received=1;d.shipments[0].lines[0].received=1;
+ assert.equal(summarizeBusiness(d).coverage.missing['Receipt totals require reconciliation'],1);
+ d.orders[0].operations={value:JSON.stringify({version:1,receipts:[{lineId:d.orders[0].lineItems.nodes[0].id,quantity:1}],events:[],issues:[]})};
+ assert.equal(summarizeBusiness(d).coverage.costedLines,1);
+ d.orders[0].operations.value=JSON.stringify({version:1,receipts:[{lineId:d.orders[0].lineItems.nodes[0].id,quantity:2}],events:[],issues:[]});
+ assert.equal(summarizeBusiness(d).coverage.missing['Receipt totals require reconciliation'],1);
 });
 test('business report loads complete source records and marks unreadable orders as excluded',async()=>{
  const d=data(),store=procurementStore({[purchaseKey(purchaseId)]:d.purchases[0],[ALLOCATIONS_KEY]:{version:1,allocations:d.allocations},[SHIPMENTS_KEY]:{version:1,shipments:d.shipments}});
@@ -56,4 +66,14 @@ test('business report loads complete source records and marks unreadable orders 
   return store.api(q,v);
  };
  const report=await businessAnalytics(d.from,d.to,api);assert.equal(report.count,1);assert.equal(report.excluded.unavailable,1);assert.equal(report.coverage.costedLines,1);assert.equal(report.unavailable[0].name,'#unavailable');
+});
+test('a concurrent supplier invoice revision invalidates report source costs with content-hash CAS',async()=>{
+ const d=data(),store=procurementStore({[purchaseKey(purchaseId)]:d.purchases[0],[ALLOCATIONS_KEY]:{version:1,allocations:d.allocations},[SHIPMENTS_KEY]:{version:1,shipments:d.shipments}});store.orders.set(d.orders[0].id,d.orders[0]);let changed=false;
+ const api=async(q,v)=>{
+  if(q.startsWith('query NativePreorders('))return {orders:{nodes:d.orders,pageInfo:{hasNextPage:false}}};
+  if(q===BUSINESS_PRODUCTS_QUERY){if(!changed){changed=true;await changePurchase(purchaseId,{kind:'costs',lines:[{id:variantId,unitCost:'40'}],shipping:'1',tax:'1',note:'Invoice revised during analytics'},(await getPurchase(purchaseId,store.api)).digest,store.api);}return {nodes:[{id:'gid://shopify/Product/1',config:{value:JSON.stringify({version:2,campaignId:null})}}]};}
+  return store.api(q,v);
+ };
+ await assert.rejects(businessAnalytics(d.from,d.to,api),/changed during the report/);
+ assert.equal(store.read(purchaseKey(purchaseId)).lines[0].unitCost,4000);
 });

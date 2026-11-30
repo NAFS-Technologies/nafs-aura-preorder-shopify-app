@@ -52,6 +52,15 @@ test('shipment reservation prevents double dispatch; cancelling unreceived shipm
  await saveShipment(other,{...input,reference:'Replacement booking'},(await shipments(s.api)).digest,s.api);
  assert.equal((await shipments(s.api)).shipments.length,2);
 });
+test('departure rereads native demand after quantity, variant or unlinked receipt changes',async()=>{
+ for(const mutate of [
+  order=>{order.lineItems.nodes[0].currentQuantity=1;},
+  order=>{order.lineItems.nodes[0].variant.id='gid://shopify/ProductVariant/2';},
+  order=>{order.operations={value:JSON.stringify({version:1,receipts:[{lineId:order.lineItems.nodes[0].id,quantity:1}],events:[],issues:[]}),compareDigest:'manual-receipt'};}
+ ]){
+  const {s,order,change}=await fixture();mutate(order);const before=s.writes();await assert.rejects(change('depart'),/Current order demand changed/);assert.equal(s.writes(),before);assert.equal(s.read(SHIPMENTS_KEY).shipments[0].departedAt,null);
+ }
+});
 test('receipt conflict never partially persists and corrections require notes',async()=>{
  const {s,order,change,receive}=await fixture();await change('depart');await receive(1);
  const before=s.read(SHIPMENTS_KEY),po=s.read(purchaseKey(purchaseId)),old=(await shipments(s.api)).digest;

@@ -91,6 +91,8 @@ const settingsLinks=[
  {title:'Storefront',description:'Sales channel, theme and customer account blocks',href:'/settings/storefront',icon:'store'}
 ];
 const automationLinks=[
+ {title:'Acceptance checks',description:'Store-scoped capability checks and real checkout evidence',href:'/settings/acceptance',icon:'check-circle'},
+ {title:'Local payments',description:'Manual checkout setup and external receipt verification',href:'/settings/local-payments',icon:'payment'},
  {title:'Automations',description:'Order classification, campaign closure and Shopify Flow',href:'/settings/automations',icon:'automation'},
  {title:'Google Sheets export',description:'Export setup, receipts and campaign recovery',href:'/settings/export',icon:'export'}
 ];

@@ -14,3 +14,7 @@ export function AuditV2({id}){
  const res=useReadList(()=>readOrderAudit('gid://shopify/Order/'+id),'order-audit:'+id);
  return <s-page heading={(res.data?.order.name||'Preorder')+' · audit and recovery'}><s-link slot="breadcrumb-actions" href={'/orders/'+id}>Preorder</s-link><Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh evidence</Button><ErrorBanner error={res.error}/>{res.data?<AuditContent key={res.data.noteDigest} data={res.data} reload={res.reload}/>:<Loading/>}</s-page>;
 }
+export function OrderAuditPanel({id}){
+ const res=useReadList(()=>readOrderAudit(id),'native-order-audit:'+id);
+ return <s-stack gap="base"><Button busy={res.loading} onClick={res.reload}>Refresh audit evidence</Button><ErrorBanner error={res.error}/>{res.data?<AuditContent key={res.data.noteDigest} data={res.data} reload={res.reload}/>:res.loading?<Loading/>:null}</s-stack>;
+}

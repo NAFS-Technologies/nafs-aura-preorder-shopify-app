@@ -2,6 +2,7 @@
 // The only authority for money, purchases and line quantities is Shopify.
 import {admin,csvCell} from './shopify.mjs';
 import {atomicWrite} from './storage.mjs';
+import {localPaymentGuards} from './local-ledger.mjs';
 import {collectReport,reportWindow} from './native-report.mjs';
 import {getOrder,listOrders,financials,isDevelopmentTestOrder,orderStatus,orderProof,planRate} from './store-v2.mjs';
 export const ISSUE_TYPES=['Supplier cancellation','Damage','Shortage','Variant change','Delivery delay','Payment review','Other'];
@@ -78,7 +79,7 @@ export async function saveOperation(id,operation,expectedDigest,api=admin){
  if((order.operations?.compareDigest??null)!==expectedDigest)throw Error('Order operations changed elsewhere. Refresh before editing.');
  const previous=operationsState(order),next=applyOperation(order,operation);
  if(JSON.stringify(next)===JSON.stringify(previous))return previous;
- await atomicWrite(api,[{ownerId:order.id,namespace:'custom',key:'aura_preorder_operations_v1',type:'json',value:JSON.stringify(next),compareDigest:expectedDigest}]);
+ await atomicWrite(api,[{ownerId:order.id,namespace:'custom',key:'aura_preorder_operations_v1',type:'json',value:JSON.stringify(next),compareDigest:expectedDigest},...localPaymentGuards(order)]);
  return next;
 }
 export function hasOpenIssues(order){return operationsState(order).issues.some(i=>i.status==='Open');}

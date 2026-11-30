@@ -21,7 +21,7 @@ function WorkflowEvidence({item,data,onClose,onSaved}){
 export function AutomationCenterV2(){
  const res=useReadList(getAutomations,'automation-setup'),queue=useReadList(()=>listPaymentQueue(),'automation-payment-preview'),[selected,setSelected]=useState(null),data=res.data;
  const rows=data?automationStatus(data.record,data.context):[],item=rows.find(row=>row.id===selected);
- const preview=(queue.data?.nodes||[]).filter(row=>['Expiry review','Needs reconciliation','Unreadable ledger','Ready to mark paid'].includes(row.status));
+ const preview=(queue.data?.nodes||[]).filter(row=>['Expiry review','Needs reconciliation','Unreadable ledger','Ledger fully received'].includes(row.status));
  return <s-page heading="Automation center" inlineSize="large">
   <s-link slot="breadcrumb-actions" href="/settings">Settings</s-link>
   <Button slot="secondary-actions" busy={res.loading||queue.loading} onClick={()=>{res.reload();queue.reload();}}>Refresh</Button>
