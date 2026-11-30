@@ -24,6 +24,6 @@ Each charge must be entered once. Costs stay in their actual currency; there is 
 - Attempt cancellation after receiving, a lower count without a note, or an over-receipt. Each fails without changes.
 - Record costs in a different currency. No converted landed cost or realized margin is invented.
 
-The interactive registry holds up to 500 shipments. Capacity or malformed records produce explicit review errors. Current Shopify order state is checked at dispatch and receiving; native payment/order edits cannot be locked in the same transaction as private metafields. Concurrent app receipt writes are protected by compare digests.
+The interactive registry holds at most 500 shipments, subject to the shared 120,000-byte UTF-8 metafield guard; the byte limit can be reached sooner. Capacity or malformed records produce explicit review errors before mutation. Current Shopify order state is checked at dispatch and receiving; native payment/order edits cannot be locked in the same transaction as private metafields. Concurrent app receipt writes are protected by compare digests.
 
 Platform reference: [Atomic metafield writes and compare-and-set](https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/metafieldsSet).

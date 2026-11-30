@@ -9,7 +9,7 @@ export function supplierState(value){
  return value;
 }
 export function supplierInput(input){
- const name=cleanText(input.name,160),email=cleanText(input.email,254),currency=cleanText(input.currency,3).toUpperCase();
+ const name=cleanText(input.name,160),email=cleanText(input.email,254),currency=cleanText(input.currency,4).toUpperCase();
  if(!name)throw Error('Enter a supplier name.');
  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter a valid supplier email.');
  if(!Intl.supportedValuesOf('currency').includes(currency))throw Error('Select a valid supplier currency.');
