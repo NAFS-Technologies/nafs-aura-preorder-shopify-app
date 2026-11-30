@@ -14,6 +14,7 @@ import {
 import {formatCalendarDate,formatDate,matchAny} from '../ui/presentation.mjs';
 import {ConfirmDialog} from './StoreCatalog.jsx';
 import {suppliers} from '../../../../shared/models/suppliers.mjs';
+import {allocations} from '../../../../shared/models/allocations.mjs';
 
 const root='/procurement';
 const views=['All','Draft','Ordered','Partially received','Received','Cancelled'];
@@ -58,6 +59,7 @@ export function PurchasesV2(){
   <Button slot="secondary-actions" href={root+'/requirements'}>Purchase requirements</Button>
   <Button slot="secondary-actions" href={root+'/suppliers'}>Suppliers</Button>
   <Button slot="secondary-actions" href={root+'/allocations'}>Allocations</Button>
+  <Button slot="secondary-actions" href={root+'/shipments'}>Shipments</Button>
   <Button slot="secondary-actions" busy={res.loading} onClick={res.reload}>Refresh</Button>
   <ErrorBanner error={res.error}/>
   <LocalTable label="Purchase orders" busy={res.loading} error={!!res.error} hiddenColumns={hidden} resetKey={JSON.stringify([view,query,supplier,destination,sort])}
@@ -280,6 +282,7 @@ function CopySupplierOrder({order,onClose}){
 }
 function PurchaseAction({record,action,onClose,onSaved}){
  if(action==='copy')return <CopySupplierOrder order={record.order} onClose={onClose}/>;
+ if(action==='costs')return <PurchaseCosts record={record} onClose={onClose} onSaved={onSaved}/>;
  const ordering=action==='order';
  return <ConfirmDialog title={ordering?'Mark as ordered':'Cancel purchase order'}
   description={ordering?t('purchases.confirmAfterSubmitting'):t('purchases.confirmSupplierCancelling')}
@@ -289,6 +292,13 @@ function PurchaseAction({record,action,onClose,onSaved}){
    toast(ordering?'Purchase order marked as ordered':'Purchase order cancelled');
    onClose();onSaved();
   }}/>;
+}
+function PurchaseCosts({record,onClose,onSaved}){
+ const [draft,setDraft]=useState(()=>({...purchaseDraft(record.order),note:''}));
+ return <ConfirmDialog title="Confirm final purchase costs" description={'Enter invoiced supplier costs in '+record.order.currency+'. Carrier freight and import duties belong on the shipment. Keep each charge in one place.'} onClose={onClose} onConfirm={async()=>{await changePurchase(record.order.id,{kind:'costs',...draft},record.digest);toast('Final costs saved');onClose();onSaved();}}>
+  {draft.lines.map((l,i)=><Field key={l.id} label={'Unit cost · '+l.title} value={l.unitCost} onChange={value=>setDraft({...draft,lines:draft.lines.map((x,n)=>n===i?{...x,unitCost:value}:x)})}/>)}
+  <Field label="Supplier shipping" value={draft.shipping} onChange={shipping=>setDraft({...draft,shipping})}/><Field label="Supplier tax" value={draft.tax} onChange={tax=>setDraft({...draft,tax})}/><Area label="Invoice reference or cost correction reason" value={draft.note} onChange={note=>setDraft({...draft,note})} required/>
+ </ConfirmDialog>;
 }
 function ReceivePurchase({record,line,onClose,onSaved}){
  const [received,setReceived]=useState(String(line.received));
@@ -305,7 +315,9 @@ function ReceivePurchase({record,line,onClose,onSaved}){
 function PurchaseSummary({record,onSaved}){
  const {order}=record,status=purchaseStatus(order),{complete,subtotal,total}=purchaseTotals(order);
  const [action,setAction]=useState(null),[receipt,setReceipt]=useState(null);
- const canReceive=['Ordered','Partially received'].includes(status);
+ const allocationRead=useReadList(allocations,'allocations');
+ const hasAllocations=allocationRead.data?.allocations.some(a=>a.purchaseId===order.id&&!a.releasedAt);
+ const canReceive=['Ordered','Partially received'].includes(status)&&allocationRead.data&&!allocationRead.error&&!hasAllocations;
  const money=value=>value===null?'—':format(value,order.currency);
  const events=[
   {at:order.createdAt,label:'Purchase order created'},
@@ -319,9 +331,11 @@ function PurchaseSummary({record,onSaved}){
   <Button slot="secondary-actions" href={root+'/allocations?purchase='+order.id}>Allocate to preorders</Button>
   <ResourceMenu slot="secondary-actions" id="purchase-actions" items={[
    {label:'Refresh order',onClick:onSaved},
+   status!=='Cancelled'?{label:'Confirm final costs',onClick:()=>setAction('costs')}:null,
    status==='Ordered'?{label:'Cancel purchase order',tone:'critical',onClick:()=>setAction('cancel')}:null
   ]}/>
   <s-stack gap="base">
+   <ErrorBanner error={allocationRead.error}/>{hasAllocations?<s-banner><s-link href={root+'/shipments'}>Receive allocated items through shipments</s-link> to update purchase and customer receipts together.</s-banner>:null}
    <ResponsiveGrid columns="1fr 1fr" breakpoint={450}>
     <s-section heading="Supplier"><s-text>{order.supplier||'—'}</s-text></s-section>
     <s-section heading="Destination"><s-text>{order.destination||'—'}</s-text></s-section>
@@ -350,6 +364,7 @@ function PurchaseSummary({record,onSaved}){
    <s-section heading="Status"><PurchaseBadge order={order}/></s-section>
    <s-section heading="Cost summary"><s-stack gap="small">
     <Row label="Currency">{order.currency}</Row><Row label="Subtotal">{complete&&order.lines.length?money(subtotal):'—'}</Row>
+    <Row label="Cost basis">{order.costsFinalAt?'Final invoice costs':'Estimate'}</Row>
     <Row label="Shipping">{money(order.shipping)}</Row><Row label="Tax">{money(order.tax)}</Row>
     <s-divider/><Row label="Total">{complete&&order.lines.length?money(total):'—'}</Row>
    </s-stack></s-section>
