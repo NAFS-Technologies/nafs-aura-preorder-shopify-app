@@ -1,0 +1,6 @@
+type Output {
+  reviewIds: [ID!]!
+  reminderIds: [ID!]!
+  scannedCount: Int!
+  saturated: Boolean!
+}

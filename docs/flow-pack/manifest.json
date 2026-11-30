@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "kind": "editor-configuration-pack",
+  "activation": "Requires configuration, testing and activation in the merchant's Shopify Flow editor",
+  "workflows": [
+    {"id": "classification", "trigger": "Order created", "code": "classify-order.mjs", "input": "classify-order.input.graphql", "output": "classify-order.output.graphql"},
+    {"id": "payment-review", "trigger": "Scheduled time", "code": "payment-review.mjs", "input": "payment-review.input.graphql", "output": "payment-review.output.graphql"},
+    {"id": "export", "trigger": "Scheduled time", "code": "export-batch.mjs", "input": "export-batch.input.graphql", "output": "export-batch.output.graphql"},
+    {"id": "closure", "trigger": "Scheduled time", "recipe": "README.md#4-campaign-closure-and-opening"}
+  ]
+}

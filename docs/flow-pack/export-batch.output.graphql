@@ -1,0 +1,31 @@
+type Output {
+  rows: [ExportRow!]!
+  receipts: [ExportReceipt!]!
+  alreadyAcknowledged: [ID!]!
+  saturated: Boolean!
+}
+type ExportReceipt {
+  orderId: ID!
+  token: String!
+  receiptJson: String!
+}
+type ExportRow {
+  quantity: Int!
+  token: String!
+  deduplicationKey: String!
+  order: String!
+  orderId: String!
+  lineKey: String!
+  revision: String!
+  status: String!
+  vendor: String!
+  sku: String!
+  product: String!
+  variant: String!
+  currency: String!
+  unitPrice: String!
+  lineTotal: String!
+  advanceReceived: String!
+  balance: String!
+  createdAt: String!
+}

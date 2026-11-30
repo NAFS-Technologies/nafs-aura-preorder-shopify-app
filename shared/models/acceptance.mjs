@@ -22,11 +22,12 @@ export const ACCEPTANCE_CASES=[
 export const acceptanceCases=mode=>ACCEPTANCE_CASES.filter(item=>!item.mode||item.mode===mode);
 export function acceptanceContext(shop,scopes,configuration){
  if(!shop?.id||!shop.myshopifyDomain||!Array.isArray(scopes))throw Error('The store context could not be verified.');
- const s=configuration||{};
+ const s=configuration||{},local=s.localPaymentSettings||{};
  return {storeId:shop.id,domain:shop.myshopifyDomain,development:shop.plan?.partnerDevelopment===true,
   plan:shop.plan?.publicDisplayName||'Unknown',currency:shop.currencyCode,timezone:shop.ianaTimezone,
   scopes:[...new Set(scopes)].sort(),configuration:{provider:s.provider||'',publicationId:s.publicationId||'',
-   defaultRate:s.defaultRate,dueInDays:s.dueInDays,paymentMode:s.paymentMode||s.mode||'native'}};
+   defaultRate:s.defaultRate,dueInDays:s.dueInDays,paymentMode:s.paymentMode||s.mode||'native',
+   local:{enabled:local.enabled===true,deadlineHours:local.deadlineHours??24,instructions:local.instructions||''}}};
 }
 export const acceptanceContextKey=context=>JSON.stringify(context);
 export function capabilityAssessment(context){
@@ -58,8 +59,8 @@ export function acceptanceSummary(record,context,mode='native'){
   ready:rows.every(row=>row.state==='Passed'),environment:context.development?'Development-store evidence':'Live-store evidence'};
 }
 export async function loadAcceptanceContext(api=admin){
- const [s,data]=await Promise.all([settings(api),api('query AcceptanceStore{shop{id myshopifyDomain currencyCode ianaTimezone plan{publicDisplayName partnerDevelopment}} currentAppInstallation{accessScopes{handle}}}')]);
- return acceptanceContext(data.shop,data.currentAppInstallation?.accessScopes?.map(scope=>scope.handle),s);
+ const [s,data,local]=await Promise.all([settings(api),api('query AcceptanceStore{shop{id myshopifyDomain currencyCode ianaTimezone plan{publicDisplayName partnerDevelopment}} currentAppInstallation{accessScopes{handle}}}'),readPrivate(api,['local_payment_settings_v1'])]);
+ return acceptanceContext(data.shop,data.currentAppInstallation?.accessScopes?.map(scope=>scope.handle),{...s,localPaymentSettings:local.fields[0].value});
 }
 export async function getAcceptance(api=admin){
  const [context,p]=await Promise.all([loadAcceptanceContext(api),readPrivate(api,[KEY])]);
