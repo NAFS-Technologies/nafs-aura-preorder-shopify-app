@@ -3,6 +3,7 @@ import {getOrder,orderProof} from './store-v2.mjs';
 import {operationsState} from './operations.mjs';
 import {atomicWrite,privateWrite,readPrivate} from './storage.mjs';
 import {t} from './i18n.mjs';
+import {paymentInProgress,cancellationInProgress,returnInProgress} from './order-action-locks.mjs';
 
 const editLines='{nodes{id title variantTitle sku quantity editableQuantity restockable restocking variant{id}} pageInfo{hasNextPage}}';
 const fields='id committed originalOrder{id updatedAt} lineItems(first:100)'+editLines+' addedLineItems(first:25)'+editLines+' stagedChanges(first:100){nodes{__typename} pageInfo{hasNextPage}} totalPriceSet{presentmentMoney{amount currencyCode}} totalOutstandingSet{presentmentMoney{amount currencyCode}}';
@@ -24,7 +25,7 @@ export async function getEditVariants(term,api=admin){
 
 async function editOrder(id,api){
  const order=await getOrder(id,api,{editing:true});
- if(order.test||order.cancelledAt||order.closedAt||orderProof(order).mixed||!order.merchantEditable)throw Error(order.merchantEditableErrors?.join(' · ')||t('edits.unavailable'));
+ if(order.test||order.cancelledAt||order.closedAt||orderProof(order).mixed||paymentInProgress(order.paymentAction)||!order.merchantEditable)throw Error(order.merchantEditableErrors?.join(' · ')||t('edits.unavailable'));
  const ops=operationsState(order);
  if(ops.receipts.length)throw Error(t('edits.receipts'));
  return order;
@@ -98,10 +99,10 @@ export async function previewItemEdit(id,session,quantities,restock,api=admin,ad
 }
 
 export async function saveItemEdit(id,session,expected,{notify=false,note=''}={},api=admin){
- const suffix=id.split('/').at(-1),key='item_edit_'+suffix,cancelKey='unpaid_cancel_'+suffix;
- const {owner,fields:[field,cancellation]}=await readPrivate(api,[key,cancelKey]);
- const cancelling=record=>record&&record.status!=='ready';
- if(cancelling(cancellation.value))throw Error(t('edits.stale'));
+ const suffix=id.split('/').at(-1),key='item_edit_'+suffix,cancelKey='unpaid_cancel_'+suffix,returnKey='aura_return_write_'+suffix;
+ const {owner,fields:[field,cancellation,returnWrite]}=await readPrivate(api,[key,cancelKey,returnKey]);
+ const conflict=(c,r)=>cancellationInProgress(c.raw)||returnInProgress(r.raw);
+ if(conflict(cancellation,returnWrite))throw Error(t('edits.stale'));
  if(field.value?.pending&&!(await readSession(field.value.session,api))?.committed)throw Error(t('edits.unconfirmed'));
  const order=await editOrder(id,api);
  const fresh=preview(validateSession(await readSession(session.id,api),order),order.presentmentCurrencyCode);
@@ -113,11 +114,16 @@ export async function saveItemEdit(id,session,expected,{notify=false,note=''}={}
  const release=()=>atomicWrite(api,[privateWrite(owner,{key,raw:{compareDigest}},{...record,pending:false})]);
  let result;
  try{
-  const [latest,status]=await Promise.all([editOrder(id,api),readPrivate(api,[cancelKey])]);
-  if(revision(latest)!==session.revision||cancelling(status.fields[0].value))throw Error(t('edits.stale'));
+  const [latest,status]=await Promise.all([editOrder(id,api),readPrivate(api,[cancelKey,returnKey])]);
+  if(revision(latest)!==session.revision||conflict(...status.fields))throw Error(t('edits.stale'));
  }catch(error){await release();throw error;}
  try{result=await api(editCommit,{id:session.id,notify:notify===true,note:String(note).trim().slice(0,500)});}
  catch{throw Error(t('edits.unconfirmed'));}
- if(result.orderEditCommit?.order?.id===id||result.orderEditCommit?.userErrors?.length)await release().catch(()=>{});
+ if(result.orderEditCommit?.userErrors?.length){await release().catch(()=>{});mutation(result,'orderEditCommit');}
  if(mutation(result,'orderEditCommit')?.order?.id!==id)throw Error(t('edits.unconfirmed'));
+ if(fresh.items.some(item=>item.quantity>0&&!session.items.some(original=>original.id===item.id))){
+  // A one-time item cannot receive a preorder selling plan through order editing.
+  mutation(await api('mutation MarkAuraMixedOrder($id:ID!){tagsAdd(id:$id,tags:["aura-preorder-mixed"]){userErrors{message}}}',{id}),'tagsAdd');
+ }
+ await release().catch(()=>{});
 }

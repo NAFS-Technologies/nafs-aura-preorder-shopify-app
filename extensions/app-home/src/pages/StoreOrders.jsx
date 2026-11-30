@@ -263,9 +263,9 @@ function OrderDetail({id}){
  const history=order?[...(v.orderConfig(order).events||[])].reverse():[];
  return <s-page heading={order?.name||'Preorder'} inlineSize="base">
   <s-link slot="breadcrumb-actions" href="/">Preorders</s-link>
-  {next?<Button slot="primary-action" primary disabled={res.loading} onClick={()=>setAction(next)}>Mark as {next.toLowerCase()}</Button>:null}
+  {next?<Button slot="primary-action" primary disabled={actionsDisabled} onClick={()=>setAction(next)}>Mark as {next.toLowerCase()}</Button>:null}
   {order?<ResourceMenu slot="secondary-actions" id="preorder-actions" items={[
-   {label:'Export preorder',onClick:()=>setAction('export'),disabled:res.loading||financials.review},
+   {label:'Export preorder',onClick:()=>setAction('export'),disabled:actionsDisabled||financials.review},
    {label:'Refresh order',onClick:res.reload,disabled:res.loading},
    !order.cancelledAt?{label:'Edit order items',onClick:()=>togglePanel('items'),disabled:actionsDisabled}:null,
    {label:'Manage returns',onClick:()=>togglePanel('returns'),disabled:actionsDisabled},
@@ -326,9 +326,9 @@ function OrderDetail({id}){
     </s-stack>
    </s-section>
    <Fulfillments order={order} manage={()=>togglePanel('fulfillment')} reload={res.reload} busy={actionsDisabled} open={openPanel==='fulfillment'}/>
-   <OrderOperations order={order} reload={res.reload} busy={res.loading}/>
+   <OrderOperations order={order} reload={res.reload} busy={actionsDisabled}/>
    <s-section heading="Customer progress">
-    <Button slot="secondary-actions" disabled={res.loading||financials.review||financials.mixed||order.test||!!order.cancelledAt} busy={task.busy} onClick={publishProgress}>Publish update</Button>
+    <Button slot="secondary-actions" disabled={actionsDisabled||financials.review||financials.mixed||order.test||!!order.cancelledAt} busy={task.busy} onClick={publishProgress}>Publish update</Button>
     <s-text color="subdued">{order.customerProgress?'A progress update is recorded for this order.':'No progress update published yet.'} Customers see published updates when the preorder block is enabled in their account.</s-text>
    </s-section>
    <s-section heading="Timeline">

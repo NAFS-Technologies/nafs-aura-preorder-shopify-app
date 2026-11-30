@@ -239,7 +239,7 @@ const orderDisplayFields=[
 ].join(' ');
 export async function getOrder(id,api=admin,{display=false,editing=false}={}){
  gid(id,'Order');
- const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode':'')+'}}',{id});
+ const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value}':'')+'}}',{id});
  if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');
  return order;
 }

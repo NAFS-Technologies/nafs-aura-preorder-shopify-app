@@ -38,7 +38,7 @@ function fixture(initial={}){
  const api=async(query,variables)=>{
   if(query.startsWith('query NativePreorder'))return {order:state.order};
   if(query===RETURNS_LIST)return {order:{id:orderId,totalReceivedSet:bag(100),returns:state.returns,closedAt:state.closedAt},
-   currentAppInstallation:{id:gid('AppInstallation'),state:state.lock}};
+   currentAppInstallation:{id:gid('AppInstallation'),state:state.lock,cancellation:state.cancellation,itemEdit:state.itemEdit}};
   if(query===RETURNABLE_LINES)return {returnableFulfillments:connection([
    {returnableFulfillmentLineItems:connection([{quantity:state.available,fulfillmentLineItem:nativeLine}])}
   ]),returnReasonDefinitions:connection([{id:reason,name:'Changed mind',deleted:false},{id:gid('ReturnReasonDefinition',2),name:'Old',deleted:true}])};
@@ -133,4 +133,11 @@ test('unpaid, mixed, exchanged and externally shipped orders cannot bypass retur
  assert.deepEqual(latest.actions,['approve','decline']);
  await changeOrderReturn(orderId,returnId,'decline',{revision:latest.revision,reason:'FINAL_SALE'},api);
  assert.deepEqual(writes,[{key:'returnDeclineRequest',variables:{input:{id:returnId,notifyCustomer:false,declineReason:'FINAL_SALE',declineNote:''}}}]);
+});
+
+test('returns are locked by an overlapping cancellation or item edit',async()=>{
+ const {state,api}=fixture();state.cancellation={value:'{"status":"started"}'};
+ assert.equal((await listOrderReturns(orderId,api)).locked,true);
+ state.cancellation={value:'{"status":"ready"}'};state.itemEdit={value:'{"pending":true}'};
+ assert.equal((await listOrderReturns(orderId,api)).locked,true);
 });

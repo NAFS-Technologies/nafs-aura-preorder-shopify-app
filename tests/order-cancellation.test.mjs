@@ -35,11 +35,11 @@ const stateOf=async fixture=>(await readCancellation(id,fixture.api)).state;
 const optionsFor=async fixture=>({...permission,snapshot:(await readCancellation(id,fixture.api)).quote?.snapshot});
 
 function mock({order=record(),mutate,afterLock,expected={id,...permission,refund:false}}={}){
- let marker=null,digest=0,submissions=0;
+ let marker=null,digest=0,submissions=0;const installation={};
  let done=false,completedOrder=null;
  const api=async(query,variables)=>{
   if(query===cancellationSnapshotQuery){
-   return {order,currentAppInstallation:{id:'gid://shopify/AppInstallation/1',request:marker}};
+   return {order,currentAppInstallation:{id:'gid://shopify/AppInstallation/1',request:marker,...installation}};
   }
   if(query===requestCancellationMutation){
    assert.deepEqual(variables,expected);
@@ -59,7 +59,7 @@ function mock({order=record(),mutate,afterLock,expected={id,...permission,refund
   if(afterLock&&JSON.parse(marker.value).status==='started')afterLock(order);
   return {metafieldsSet:{metafields:[marker],userErrors:[]}};
  };
- return {api,order,submissions:()=>submissions,finish:(order=null)=>{done=true;completedOrder=order;}};
+ return {api,order,installation,submissions:()=>submissions,finish:(order=null)=>{done=true;completedOrder=order;}};
 }
 
 test('unpaid cancellation fails closed with nonterminal payments, incomplete evidence, and active operations',async()=>{
@@ -154,4 +154,11 @@ test('refund-related cancellation rejects missing, manual, or partially reversed
   await assert.rejects(cancelPreorder(id,permission,fixture.api),/eligibility has changed/);
   assert.equal(fixture.submissions(),0);
  }
+});
+
+test('cancellation is unavailable while a return reservation is open',async()=>{
+ const fixture=mock();fixture.installation.returnWrite={value:'{"phase":"started"}'};
+ assert.equal(await stateOf(fixture),'ineligible');
+ await assert.rejects(cancelPreorder(id,permission,fixture.api),/eligibility has changed/);
+ assert.equal(fixture.submissions(),0);
 });
