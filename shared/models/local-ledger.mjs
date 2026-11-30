@@ -3,6 +3,7 @@ import {toMinor} from './shopify.mjs';
 export const LOCAL_ORDER_TAG='aura-preorder-manual-v1';
 export const LOCAL_LEDGER_KEY='preorder_local_payments_v1';
 export const LOCAL_METHODS=['bkash','nagad','bank','cash'];
+export const localPaymentGuards=order=>order.localLedger?[{ownerId:order.id,namespace:'$app',key:LOCAL_LEDGER_KEY,type:'json',value:order.localLedger.value,compareDigest:order.localLedger.compareDigest??null}]:[];
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const validDate=s=>typeof s==='string'&&Number.isFinite(Date.parse(s));
 export function localLedger(order){
@@ -45,9 +46,10 @@ export function localFinancials(order,{allowDevelopmentTest=false,now=Date.now()
  const ledger=localLedger(order);if(!ledger)return null;
  const totals=ledgerTotals(ledger),native=order.netPaymentSet?.shopMoney;
  const nativeReceived=native?.currencyCode===ledger.currency?toMinor(native.amount,ledger.currency):null;
- const full=!!order.lineItems,proof=order.tags?.includes(LOCAL_ORDER_TAG)&&order.tags?.includes('aura-preorder-order-v2')&&(!full||!!localProof(order,ledger));
+ const money=order.currentTotalPriceSet?.shopMoney,totalMatches=money?.currencyCode===ledger.currency&&toMinor(money.amount,ledger.currency)===ledger.orderTotal;
+ const full=!!order.lineItems,proof=totalMatches&&order.tags?.includes(LOCAL_ORDER_TAG)&&order.tags?.includes('aura-preorder-order-v2')&&(!full||!!localProof(order,ledger));
  const reconciled=!!ledger.reconciliation&&nativeReceived===totals.net&&nativeReceived===ledger.orderTotal&&order.displayFinancialStatus==='PAID';
- const review=!proof||order.tags?.includes('aura-preorder-mixed')||nativeReceived===null||nativeReceived!==0&&!reconciled||!!order.test&&!(allowDevelopmentTest&&order.developmentStore)||totals.net<0;
+ const review=!proof||order.tags?.includes('aura-preorder-mixed')||nativeReceived===null||nativeReceived!==0&&!reconciled||order.displayFinancialStatus!=='PENDING'&&!reconciled||!!order.test&&!(allowDevelopmentTest&&order.developmentStore)||totals.net<0;
  return {...totals,ledger,review,verified:!review&&!order.cancelledAt&&totals.advanceRemaining===0,reconciled,overdue:!order.cancelledAt&&totals.advanceRemaining>0&&Date.parse(ledger.dueAt)<=now};
 }
 export function createLocalLedger(order,{rate,deadlineHours=24,now=new Date().toISOString()}={}){

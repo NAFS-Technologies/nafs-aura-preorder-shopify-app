@@ -42,7 +42,7 @@ export function EnrollLocalPayment(){
   </s-stack>:null}
  </s-stack></s-section>;
 }
-function LedgerEditor({order,reload}){
+export function LocalPaymentEditor({order,reload}){
  const ledger=localLedger(order),totals=ledgerTotals(ledger),task=useTask(),[form,setForm]=useState({id:crypto.randomUUID(),kind:'receipt',method:'bkash',amount:'',reference:'',note:'',receiptId:'',confirmed:false}),[dueAt,setDueAt]=useState(''),[reason,setReason]=useState(''),[same,setSame]=useState(false);
  const change=(key,value)=>setForm(x=>({...x,[key]:value}));
  const mutate=fn=>task.run(async()=>{await fn();reload();});
@@ -67,5 +67,5 @@ function LedgerEditor({order,reload}){
 }
 export function LocalPaymentV2({id}){
  const res=useReadList(()=>getOrder('gid://shopify/Order/'+id),'local-payment:'+id);
- return <s-page heading={res.data?.name+' · local payments'}><s-link slot="breadcrumb-actions" href="/payments">Payment worklist</s-link><ErrorBanner error={res.error}/>{res.data?.localLedger?<LedgerEditor key={res.data.localLedger.compareDigest} order={res.data} reload={res.reload}/>:res.loading?<Loading/>:<s-section>This order has no local payment ledger.</s-section>}</s-page>;
+ return <s-page heading={res.data?.name+' · local payments'}><s-link slot="breadcrumb-actions" href="/payments">Payment worklist</s-link><ErrorBanner error={res.error}/>{res.data?.localLedger?<LocalPaymentEditor key={res.data.localLedger.compareDigest} order={res.data} reload={res.reload}/>:res.loading?<Loading/>:<s-section>This order has no local payment ledger.</s-section>}</s-page>;
 }

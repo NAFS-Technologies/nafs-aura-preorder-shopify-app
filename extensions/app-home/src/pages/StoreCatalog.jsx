@@ -1,3 +1,4 @@
+import {LocalProductMode} from './LocalPayments.jsx';
 import {t} from '../ui/i18n.mjs';
 import {useState,useEffect,useRef} from 'preact/hooks';
 import {useLocation} from 'preact-iso';
@@ -204,6 +205,7 @@ export function ProductV2({id}){
    </s-section>
    {unsaved?<s-banner heading="Unsaved preorder changes">{t('catalog.saveDiscardPreorder')}</s-banner>:null}
    <s-section heading="Media and variants"><s-stack gap="base"><s-text>Open the Shopify product and choose Aura Preorders from More actions to manage media, options, variants and prices.</s-text><Button href={'shopify:admin/products/'+id}>Open Shopify product</Button></s-stack></s-section>
+   <LocalProductMode product={product} reload={res.reload}/>
    <s-section heading="Preorder campaign">
     <s-stack gap="base">
      <Select label="Assigned campaign" value={campaign} disabled={cfg.enabled||busy} onChange={setCampaign} options={[{value:'',label:'Select campaign'},...campaigns.map(c=>({value:c.id,label:c.title}))]}/>
@@ -464,6 +466,7 @@ export function CampaignV2({id}){
     <Button slot="secondary-actions" disabled={task.busy} onClick={discard}>Discard</Button></>:
     <Button slot="primary-action" primary disabled={locked} onClick={()=>setDetailsEditor(true)}>Edit details</Button>}
    <ResourceMenu id="campaign-actions" slot="secondary-actions" items={[
+    {label:'Campaign operations',href:'/campaign-operations/'+shortId(collection.id)},
     {label:'Duplicate campaign details',onClick:duplicate,disabled:locked},
     {label:form?.closingAt?'Retry closure':form?.closedAt?'Reopen campaign':'Close campaign',onClick:()=>setClosure(form?.closedAt?'reopen':'close'),disabled:locked},
     {label:'Refresh campaign',onClick:res.reload,disabled:task.busy||res.loading||dirty||sortDirty||!!moveJob||!!imageEditor||detailsEditor||!!move}

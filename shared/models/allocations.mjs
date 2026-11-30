@@ -4,7 +4,7 @@ import {getOrder,financials} from './store-v2.mjs';
 import {eligibleForReceiving,receivingLines,operationsState,hasOpenIssues} from './operations.mjs';
 import {purchaseKey,purchaseState,purchaseStatus} from './purchase-orders.mjs';
 import {recordIdPattern,cleanText} from './suppliers.mjs';
-import {ALLOCATIONS_KEY,SHIPMENTS_KEY,allocationState,shipmentState,activeAllocations,whole,requireDigest,operationWrite,reservedQuantity} from './procurement-state.mjs';
+import {ALLOCATIONS_KEY,SHIPMENTS_KEY,allocationState,shipmentState,activeAllocations,whole,requireDigest,operationWrite,localPaymentGuards,reservedQuantity} from './procurement-state.mjs';
 
 export async function allocations(api=admin){
  const {fields:[field]}=await readPrivate(api,[ALLOCATIONS_KEY]);
@@ -57,6 +57,6 @@ export async function changeAllocation(action,expected,api=admin){
  if(!previous&&state.allocations.length>=3000)throw Error('Allocation register is full. Export and reconcile before continuing.');
  next={id:action.id,purchaseId:po.id,variantId:poLine.id,orderId:order.id,lineId:item.line.id,quantity:amount,received:previous?.received||0,failed:previous?.failed||0,orderName:cleanText(order.name,60),title:cleanText(item.line.title,255),currency:financials(order).currency,createdAt:previous?.createdAt||at,updatedAt:at,releasedAt:null};
  // One CAS transaction locks global demand, PO supply, shipment reservations and order receipts.
- await atomicWrite(api,[privateWrite(owner,field,{...state,allocations:previous?state.allocations.map(a=>a.id===next.id?next:a):[...state.allocations,next]}),privateWrite(owner,poField,po),privateWrite(owner,shipmentField,shipmentState(shipmentField.value)),operationWrite(order,operationsState(order))]);
+ await atomicWrite(api,[privateWrite(owner,field,{...state,allocations:previous?state.allocations.map(a=>a.id===next.id?next:a):[...state.allocations,next]}),privateWrite(owner,poField,po),privateWrite(owner,shipmentField,shipmentState(shipmentField.value)),operationWrite(order,operationsState(order)),...localPaymentGuards(order)]);
  return next;
 }

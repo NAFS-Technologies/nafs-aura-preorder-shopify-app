@@ -1,15 +1,21 @@
 export const API_VERSION='2026-07';
 const adminWriteListeners=new Set();
 export function subscribeAdminWrites(listener){adminWriteListeners.add(listener);return ()=>adminWriteListeners.delete(listener);}
-export async function admin(query, variables = {}) {
+export function createAdminClient({request=(...args)=>fetch(...args),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){return async function(query, variables = {}) {
   const writes=/^\s*mutation\b/.test(query);
+  const reads=/^\s*query\b/.test(query);
   try{
-    const res = await fetch("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
-    const body = await res.json();
-    if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
-    return body.data;
+    for(let attempt=0;attempt<3;attempt++){
+      const res = await request("shopify:admin/api/"+API_VERSION+"/graphql.json", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({query,variables})});
+      const body = await res.json();
+      const throttled=res.status===429||body.errors?.some(e=>e.extensions?.code==='THROTTLED');
+      if(reads&&throttled&&attempt<2){await wait(500*2**attempt);continue;}
+      if (!res.ok || body.errors?.length || !body.data) throw new Error(body.errors?.map(e=>e.message).join("; ") || "Shopify API request failed.");
+      return body.data;
+    }
   }finally{if(writes)for(const listener of adminWriteListeners){try{listener();}catch{}}}
-}
+};}
+export const admin=createAdminClient();
 export function mutation(data, key) {
   const payload = data[key];
   if (!payload || payload.userErrors?.length) throw new Error(payload?.userErrors?.map(e=>e.message).join("; ") || "Shopify did not return a result.");

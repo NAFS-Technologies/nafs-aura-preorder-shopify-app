@@ -3,8 +3,9 @@ import {atomicWrite,privateWrite,readPrivate} from './storage.mjs';
 import {getOrder} from './store-v2.mjs';
 import {applyOperation,operationsState,receivingLines,eligibleForReceiving,hasOpenIssues} from './operations.mjs';
 import {purchaseKey,purchaseState} from './purchase-orders.mjs';
+import {allocationBalance} from './allocations.mjs';
 import {recordIdPattern,cleanText} from './suppliers.mjs';
-import {ALLOCATIONS_KEY,SHIPMENTS_KEY,allocationState,shipmentState,whole,requireDigest,operationWrite,reservedQuantity} from './procurement-state.mjs';
+import {ALLOCATIONS_KEY,SHIPMENTS_KEY,allocationState,shipmentState,whole,requireDigest,operationWrite,localPaymentGuards,checkedShipmentGuards,reservedQuantity} from './procurement-state.mjs';
 export const SHIPMENT_LINE_LIMIT=20;
 export const shipmentName=s=>s.reference||'SHIP-'+s.id.slice(0,10).toUpperCase();
 const accounted=l=>l.received+l.damaged+l.shortage;
@@ -70,7 +71,16 @@ export async function changeShipment(id,action,expected,api=admin){
  if(action.kind==='depart'){
   const linked=s.lines.map(l=>ledger.allocations.find(a=>a.id===l.allocationId&&!a.releasedAt));
   if(linked.some(a=>!a))throw Error('A shipment allocation is unavailable.');
-  for(const orderId of new Set(linked.map(a=>a.orderId))){const order=await getOrder(orderId,api);if(!eligibleForReceiving(order)||hasOpenIssues(order))throw Error('A linked order requires payment or exception review before departure.');guards.push(operationWrite(order,operationsState(order)));}
+  for(const orderId of new Set(linked.map(a=>a.orderId))){
+   const order=await getOrder(orderId,api);if(!eligibleForReceiving(order)||hasOpenIssues(order))throw Error('A linked order requires payment or exception review before departure.');
+   const items=receivingLines(order);
+   for(const a of linked.filter(a=>a.orderId===orderId)){
+    const target=items.find(x=>x.line.id===a.lineId);
+    if(!target||target.line.variant?.id!==a.variantId||allocationBalance(ledger.allocations,{orderId,lineId:a.lineId,required:target.required,received:target.received}).overbooked)throw Error('Current order demand changed. Reconcile its quantities and allocations before departure.');
+   }
+   guards.push(operationWrite(order,operationsState(order)),...localPaymentGuards(order));
+  }
+  checkedShipmentGuards(guards);
   next.departedAt=at;
  }else if(action.kind==='cancel'){
   if(s.lines.some(l=>accounted(l)>0))throw Error('A shipment with receipts or losses cannot be cancelled.');
@@ -110,7 +120,7 @@ export async function receiveShipment(id,allocationId,input,expected,api=admin){
  const next={...s,updatedAt:at,lastReceivedAt:at,lines:s.lines.map(l=>l.allocationId===allocationId?{...l,...amounts,updatedAt:at}:l),events:event(s,correction?'receipt corrected':'received',note||shipmentName(s),at)};
  const nextLedger={...ledger,allocations:ledger.allocations.map(x=>x.id===a.id?{...x,received:a.received+delta,updatedAt:at}:x)};
  const nextPo={...po,updatedAt:at,lastReceivedAt:at,lines:po.lines.map(l=>l.id===a.variantId?{...l,received:l.received+delta}:l)};
- await atomicWrite(api,[privateWrite(owner,field,replace(state,next)),privateWrite(owner,allocationField,nextLedger),privateWrite(owner,poField,nextPo),operationWrite(order,ops)]);return next;
+ await atomicWrite(api,[privateWrite(owner,field,replace(state,next)),privateWrite(owner,allocationField,nextLedger),privateWrite(owner,poField,nextPo),operationWrite(order,ops),...localPaymentGuards(order)]);return next;
 }
 // No conversion: an unknown cost or different currency makes this component unavailable.
 export function shipmentCosts(s){const values=Object.values(s.costs);return {currency:s.currency,total:values.every(n=>n!==null)?values.reduce((a,b)=>a+b,0):null,final:!!s.costsFinalAt};}

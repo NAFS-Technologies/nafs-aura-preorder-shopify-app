@@ -3,7 +3,7 @@ import {atomicWrite,privateWrite,readPrivate} from './storage.mjs';
 import {collectReport,reportWindow} from './native-report.mjs';
 import {PRODUCT_TAG} from './store-v2.mjs';
 import {SUPPLIERS_KEY,supplierState,recordIdPattern} from './suppliers.mjs';
-import {ALLOCATIONS_KEY,allocationState,activeAllocations} from './procurement-state.mjs';
+import {ALLOCATIONS_KEY,allocationState,activeAllocations,touchRegistry} from './procurement-state.mjs';
 
 const prefix='purchase_order_v1_';
 const idPattern=/^[a-f0-9]{32}$/;
@@ -167,7 +167,9 @@ export async function changePurchase(id,action,expected,api=admin){
   next={...order,cancelledAt:now};
  }else throw Error('Unknown purchase order action.');
  next.updatedAt=now;
- await atomicWrite(api,[privateWrite(owner,field,next),privateWrite(owner,allocationField,allocationState(allocationField.value))]);
+ // compareDigest hashes content: changing a PO must change this report guard,
+ // not merely rewrite an identical allocation value.
+ await atomicWrite(api,[privateWrite(owner,field,next),privateWrite(owner,allocationField,touchRegistry(allocationState(allocationField.value)))]);
  return next;
 }
 export function purchaseOrderCsv(order){

@@ -172,6 +172,7 @@ function AnalyticsPage({definition=null}){
  return <s-page heading={definition?.title||'Analytics'} inlineSize="large">
   {definition?<s-link slot="breadcrumb-actions" href={analyticsHref(reportRoot,range)}>Reports</s-link>:null}
   {isDashboard?<Button slot="primary-action" primary href={analyticsHref(reportRoot,range)}>Reports</Button>:null}
+  {isDashboard?<Button slot="secondary-actions" href="/analytics/business">Business analytics</Button>:null}
   <Button slot="secondary-actions" icon="refresh" busy={report.loading} onClick={report.reload}>Refresh</Button>
   <s-stack gap="base">
    <PeriodControls key={key+':'+range.preset} range={range} window={window} onApply={draft=>loc.route(analyticsHref(path,draft))}/>

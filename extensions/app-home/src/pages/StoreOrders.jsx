@@ -247,6 +247,9 @@ function OrderDetail({id}){
    {label:'Export preorder',onClick:()=>setAction('export'),disabled:actionsDisabled||financials.review},
    {label:'Refresh order',onClick:res.reload,disabled:res.loading},
    !order.cancelledAt?{label:'Native order actions',href:shopifyOrder,disabled:actionsDisabled}:null,
+   {label:'Audit and recovery',href:'/audit/'+id},
+   {label:'Customer updates and requests',href:'/customer-updates/'+id},
+   order.localLedger?{label:'Local payment ledger',href:'/payments/'+id}:null,
   ]}/>:null}
   <ErrorBanner error={res.error||task.error}/>
   {res.loading&&!order?<Loading/>:order?<s-stack gap="base">
@@ -281,11 +284,12 @@ function OrderDetail({id}){
      {order.currentTotalTaxSet?<Row label={order.taxesIncluded?'Taxes included':'Taxes'}>{money(order.currentTotalTaxSet)}</Row>:null}
      <s-divider/>
      <Row label="Order total">{format(financials.total,financials.currency)}</Row>
-     <Row label="Net payment received">{format(financials.received,financials.currency)}</Row>
+     <Row label="Shopify net payment received">{format(financials.received,financials.currency)}</Row>
      {financials.required!==null?<Row label="Estimated line-item advance">{format(financials.required,financials.currency)}</Row>:null}
      <s-divider/>
      <Row label="Outstanding balance">{format(financials.outstanding,financials.currency)}</Row>
      {order.paymentTerms?.paymentSchedules?.nodes?.filter(schedule=>!schedule.completedAt&&schedule.dueAt).map((schedule,index)=><Row key={index} label="Balance due">{formatDate(schedule.dueAt)}</Row>)}
+     {financials.mode==='manual'?<><Row label="Verified local receipts less refunds">{format(financials.localReceived,financials.currency)}</Row><Row label="Local balance remaining">{format(financials.localOutstanding,financials.currency)}</Row><s-link href={'/payments/'+id}>Review local payment ledger</s-link></>:null}
      <s-text color="subdued">For payments, edits, cancellation, returns and fulfillment, open the Shopify order and choose Aura Preorders from More actions.</s-text>
     </s-stack>
    </s-section>
