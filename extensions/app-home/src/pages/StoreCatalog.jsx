@@ -7,8 +7,6 @@ import {CAMPAIGN_IMAGE_TYPES,COLLECTION_SORTS,campaignOrderDone,campaignProducts
 import {shortId,matchAny,formatCalendarDate} from '../ui/presentation.mjs';
 import {BULK_LIMIT,toggleSelected,campaignScheduleState} from '../../../../shared/models/native-report.mjs';
 import {Button,Field,Area,NumberField,Select,Check,Row,ErrorBanner,Empty,Loading,LocalTable,Search,ViewGroup,FilterChips,IndexControls,IndexPopover,ColumnOptions,SelectionActions,ResponsiveGrid,useTask,useReadList,useResource,usePagedList,toast,refreshReads,submitForm,ResourceMenu} from '../ui/Native.jsx';
-import {ProductMedia} from './ProductMedia.jsx';
-import {ProductVariants} from './ProductVariants.jsx';
 const productId=id=>'gid://shopify/Product/'+id,collectionId=id=>'gid://shopify/Collection/'+id;
 const productColumns=['Inventory','Variants','Vendor','Product type','Campaign','Advance'];
 const campaignColumns=['Arrival','Products','Advance'];
@@ -157,8 +155,6 @@ export function ProductV2({id}){
  const campaigns=useReadList(()=>v.allCampaignsV2(),'store-campaigns').data||[];
  const [campaign,setCampaign]=useState(''),[confirm,setConfirm]=useState(null),[detailEditor,setDetailEditor]=useState(false);
  const [terms,setTerms]=useState({rate:'',arrival:'',opens:'',closes:''});
- const [mediaBusy,setMediaBusy]=useState(false),[variantsBusy,setVariantsBusy]=useState(false);
- const [mediaRevision,setMediaRevision]=useState(0),[variantsRevision,setVariantsRevision]=useState(0);
  const product=res.data,cfg=product&&v.productConfig(product);
  const editable=product?.status==='DRAFT'&&!cfg?.enabled;
  const storedTerms=cfg?{rate:String(cfg.overrides?.rate??''),arrival:cfg.overrides?.arrival||'',opens:cfg.overrides?.opens||'',closes:cfg.overrides?.closes||''}:null;
@@ -185,7 +181,7 @@ export function ProductV2({id}){
   loc.route('/products/'+shortId(copy.id));
  });
  const changeStatus=async action=>{await action(product.id);setConfirm(null);res.reload();toast('Product updated');};
- const busy=res.loading||task.busy||mediaBusy||variantsBusy||detailEditor||!!confirm;
+ const busy=res.loading||task.busy||detailEditor||!!confirm;
  const unsaved=campaignDirty||termsDirty;
  const controlsDisabled=busy||unsaved;
  return <s-page heading={product?.title||'Product'} inlineSize="base">
@@ -207,14 +203,7 @@ export function ProductV2({id}){
     </s-stack>
    </s-section>
    {unsaved?<s-banner heading="Unsaved preorder changes">{t('catalog.saveDiscardPreorder')}</s-banner>:null}
-   <ProductMedia key={'media:'+id} product={product}
-    disabled={task.busy||variantsBusy||res.loading||detailEditor||!!confirm||unsaved}
-    refreshKey={mediaRevision} onBusyChange={setMediaBusy}
-    onSaved={()=>{setVariantsRevision(value=>value+1);res.reload();}}/>
-   <ProductVariants key={'variants:'+id} product={product}
-    disabled={task.busy||mediaBusy||res.loading||detailEditor||!!confirm||unsaved}
-    refreshKey={variantsRevision} onBusyChange={setVariantsBusy}
-    onSaved={()=>{setMediaRevision(value=>value+1);res.reload();}}/>
+   <s-section heading="Media and variants"><s-stack gap="base"><s-text>Open the Shopify product and choose Aura Preorders from More actions to manage media, options, variants and prices.</s-text><Button href={'shopify:admin/products/'+id}>Open Shopify product</Button></s-stack></s-section>
    <s-section heading="Preorder campaign">
     <s-stack gap="base">
      <Select label="Assigned campaign" value={campaign} disabled={cfg.enabled||busy} onChange={setCampaign} options={[{value:'',label:'Select campaign'},...campaigns.map(c=>({value:c.id,label:c.title}))]}/>

@@ -6,7 +6,10 @@ import {
 } from '../../../../shared/models/order-fulfillment.mjs';
 import {Button,Check,ErrorBanner,Field,Loading,Select,toast,useReadList,useTask} from '../ui/Native.jsx';
 import {shortId} from '../ui/presentation.mjs';
-import {ConfirmDialog} from './StoreCatalog.jsx';
+function ConfirmDialog({title,description,onClose,onConfirm,children=null,confirmLabel='Confirm'}){
+ const task=useTask();
+ return <s-section heading={title}><s-stack gap="base"><ErrorBanner error={task.error}/><s-paragraph>{description}</s-paragraph>{children}<s-stack direction="inline" gap="small"><Button primary busy={task.busy} onClick={()=>task.run(onConfirm)}>{confirmLabel}</Button><Button disabled={task.busy} onClick={onClose}>Cancel</Button></s-stack></s-stack></s-section>;
+}
 
 const blankPackage={number:'',url:''};
 const fields={company:'',packages:[blankPackage]};

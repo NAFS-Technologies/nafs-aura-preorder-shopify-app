@@ -8,6 +8,10 @@ type = "ui_extension"
 target = "admin.product-details.block.render"
 module = "./src/Product.jsx"
 
+[[extensions.targeting]]
+target = "admin.product-details.action.render"
+module = "./src/ProductActions.jsx"
+
 [[extensions]]
 name = "Aura Preorders — order"
 handle = "aura-preorder-order"
@@ -16,3 +20,7 @@ type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.order-details.block.render"
 module = "./src/Order.jsx"
+
+[[extensions.targeting]]
+target = "admin.order-details.action.render"
+module = "./src/OrderActions.jsx"

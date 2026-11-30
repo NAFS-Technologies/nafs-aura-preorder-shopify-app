@@ -45,6 +45,7 @@ async function buildAppHome(){
  const source=bundle.outputFiles.find(file=>file.path===outfile);
  const sourceMap=bundle.outputFiles.find(file=>file.path===outfile+'.map');
  const release=flag?packAppHomeData(source.text):null;
+ if(release&&Buffer.byteLength(release.data,'utf8')>120000)throw Error('App Home static data approaches Shopify’s 128 KiB JSON metafield limit.');
  const {code,map}=await terser.minify(release?.code??source.text,{
   ecma:2020,
   mangle:{toplevel:true},

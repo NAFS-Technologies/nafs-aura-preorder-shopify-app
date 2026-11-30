@@ -4,12 +4,6 @@ import {ORDER_VIEWS,matchesWorklist,hasOpenIssues} from '../../../../shared/mode
 import {normalizeView,orderViewHref,savedViews,changeView} from '../../../../shared/models/worklists.mjs';
 import {OrderOperations} from './StoreOperations.jsx';
 import {OrderCustomer} from './OrderCustomer.jsx';
-import {OrderPayments} from './OrderPayments.jsx';
-import {OrderFulfillmentActions} from './OrderFulfillmentActions.jsx';
-import {OrderCancellation} from './OrderCancellation.jsx';
-import {OrderEdit} from './OrderEdit.jsx';
-import {OrderReturns} from './OrderReturns.jsx';
-import {orderActionAccess} from '../../../../shared/models/order-fulfillment.mjs';
 import * as v from '../../../../shared/models/store-v2.mjs';
 import {admin,format,toMinor} from '../../../../shared/models/shopify.mjs';
 import {formatCalendarDate,formatDate,shortId} from '../ui/presentation.mjs';
@@ -157,11 +151,11 @@ export function OrdersV2(){
    </s-stack>:null}/>
  {action?<BulkDialog kind={action} ids={ids} onClose={()=>setAction(null)} onDone={done}/>:null}{viewAction?<ConfirmDialog title={viewAction==='save'?'Save shared view':'Remove shared view'} description={viewAction==='save'?'Save status, payment, export and sorting filters for staff. Customer search text is not stored.':'Remove a view from the shared saved views list.'} onClose={()=>setViewAction(null)} onConfirm={saveView} confirmLabel={viewAction==='save'?'Save':'Remove'} critical={viewAction==='remove'}>{viewAction==='save'?<Field label="View name" value={viewName} onChange={setViewName} required/>:<Select label="Saved view" value={viewName} onChange={setViewName} options={views.data.views.map(x=>({value:x.name,label:x.name}))}/>}</ConfirmDialog>:null}</s-page>;
 }
-function Fulfillments({order,manage,busy,open,reload}){
+function Fulfillments({order}){
  const shipments=order.fulfillments||[];
  const methods=order.shippingLines?.nodes.map(line=>line.title).filter(Boolean)||[];
  return <s-section heading="Shipping and fulfillment">
-  <Button slot="secondary-actions" disabled={busy} onClick={manage}>{open?'Hide fulfillment actions':'Manage fulfillment'}</Button>
+  <Button slot="secondary-actions" href={'shopify:admin/orders/'+shortId(order.id)}>Manage in Shopify order</Button>
   <s-stack gap="base">
    <s-stack direction="inline" alignItems="center" gap="small">
     <Status value={humanStatus(order.displayFulfillmentStatus)}/>
@@ -182,7 +176,6 @@ function Fulfillments({order,manage,busy,open,reload}){
     })}
    </s-stack>):<s-text color="subdued">No shipments recorded.</s-text>}
    {order.fulfillmentsCount?.count>shipments.length?<s-text color="subdued">Showing {shipments.length} of {order.fulfillmentsCount.count} shipments.</s-text>:null}
-   {open?<OrderFulfillmentActions order={order} reload={reload} busy={busy}/>:null}
   </s-stack>
  </s-section>;
 }
@@ -227,26 +220,12 @@ function OrderMetadata({order,readOnly,reload}){
 }
 
 export function OrderV2({id}){return <OrderDetail id={id} key={id}/>;}
-function OrderActionPermission({scope,description,children}){
- const access=useReadList(()=>orderActionAccess(scope),'order-access:'+scope);
- if(access.loading)return <Loading label="Checking Shopify access"/>;
- if(access.data?.granted&&!access.error)return children;
- return <s-stack gap="small">
-  <ErrorBanner error={access.error}/>
-  <s-text>{description}</s-text>
-  <s-stack direction="inline" gap="small" alignItems="center">
-   {access.data?.href&&!access.error?<s-link href={access.data.href} target="_blank">Authorize in Shopify</s-link>:null}
-   <Button onClick={access.reload}>Check access</Button>
-  </s-stack>
- </s-stack>;
-}
 function OrderDetail({id}){
  const res=useReadList(()=>v.getOrder('gid://shopify/Order/'+id,admin,{display:true}),'store-order:'+id),order=res.data;
- const [action,setAction]=useState(null),[openPanel,setOpenPanel]=useState(''),task=useTask();
+ const [action,setAction]=useState(null),task=useTask();
  const financials=order&&v.financials(order),status=order&&v.orderStatus(order);
  const next=order&&v.transitionAllowed(order,nextStage[status])?nextStage[status]:null;
  const shopifyOrder=order&&'shopify:admin/orders/'+shortId(order.id);
- const togglePanel=section=>setOpenPanel(current=>current===section?'':section);
  const actionsDisabled=res.loading||!!res.error||task.busy;
  const done=async()=>{
   if(action==='export')await v.queueExport(order.id);
@@ -267,9 +246,7 @@ function OrderDetail({id}){
   {order?<ResourceMenu slot="secondary-actions" id="preorder-actions" items={[
    {label:'Export preorder',onClick:()=>setAction('export'),disabled:actionsDisabled||financials.review},
    {label:'Refresh order',onClick:res.reload,disabled:res.loading},
-   !order.cancelledAt?{label:'Edit order items',onClick:()=>togglePanel('items'),disabled:actionsDisabled}:null,
-   {label:'Manage returns',onClick:()=>togglePanel('returns'),disabled:actionsDisabled},
-   !order.cancelledAt?{label:'Cancel preorder',onClick:()=>togglePanel('cancellation'),disabled:actionsDisabled}:null,
+   !order.cancelledAt?{label:'Native order actions',href:shopifyOrder,disabled:actionsDisabled}:null,
   ]}/>:null}
   <ErrorBanner error={res.error||task.error}/>
   {res.loading&&!order?<Loading/>:order?<s-stack gap="base">
@@ -279,19 +256,6 @@ function OrderDetail({id}){
    </s-stack>
    {v.isDevelopmentTestOrder(order)?<s-banner tone="info">Development test order</s-banner>:
     financials.review?<s-banner tone="warning">Review payment or order classification before processing this preorder.</s-banner>:null}
-   {openPanel==='cancellation'?<s-section heading="Cancel preorder">
-    <OrderCancellation order={order} reload={res.reload} disabled={actionsDisabled}/>
-   </s-section>:null}
-   {openPanel==='items'?<s-section heading="Edit order items">
-    <OrderActionPermission scope="write_order_edits" description={t('edits.scope')}>
-     <OrderEdit order={order} reload={res.reload} disabled={actionsDisabled} onClose={()=>setOpenPanel('')}/>
-    </OrderActionPermission>
-   </s-section>:null}
-   {openPanel==='returns'?<s-section heading="Manage returns">
-    <OrderActionPermission scope="write_returns" description="Authorize Aura to view and manage Shopify returns.">
-     <OrderReturns order={order} reload={res.reload} disabled={actionsDisabled} onClose={()=>setOpenPanel('')}/>
-    </OrderActionPermission>
-   </s-section>:null}
    <s-section heading="Products" padding="none">
     <s-table>
      <s-table-header-row><s-table-header listSlot="primary">Product</s-table-header><s-table-header format="currency">Price</s-table-header><s-table-header format="numeric">Quantity</s-table-header><s-table-header format="currency">Total</s-table-header></s-table-header-row>
@@ -310,7 +274,7 @@ function OrderDetail({id}){
     </s-table>
    </s-section>
    <s-section heading="Payment">
-    <Button slot="secondary-actions" disabled={actionsDisabled} onClick={()=>togglePanel('payment')}>{openPanel==='payment'?'Hide payment actions':'Manage payment'}</Button>
+    <Button slot="secondary-actions" href={shopifyOrder}>Manage in Shopify order</Button>
     <s-stack gap="base">
      {order.currentSubtotalPriceSet?<Row label={'Subtotal'+(order.currentSubtotalLineItemsQuantity?(' · '+order.currentSubtotalLineItemsQuantity+' items'):'')}>{money(order.currentSubtotalPriceSet)}</Row>:null}
      {order.currentShippingPriceSet?<Row label="Shipping">{money(order.currentShippingPriceSet)}</Row>:null}
@@ -322,11 +286,10 @@ function OrderDetail({id}){
      <s-divider/>
      <Row label="Outstanding balance">{format(financials.outstanding,financials.currency)}</Row>
      {order.paymentTerms?.paymentSchedules?.nodes?.filter(schedule=>!schedule.completedAt&&schedule.dueAt).map((schedule,index)=><Row key={index} label="Balance due">{formatDate(schedule.dueAt)}</Row>)}
-     {openPanel==='payment'?<OrderPayments order={order} reload={res.reload} disabled={actionsDisabled}/>:null}
-     {openPanel==='payment'&&!order.test&&!order.cancelledAt&&financials.outstanding>0?<s-link href={shopifyOrder}>Manage saved-card collection in Shopify</s-link>:null}
+     <s-text color="subdued">For payments, edits, cancellation, returns and fulfillment, open the Shopify order and choose Aura Preorders from More actions.</s-text>
     </s-stack>
    </s-section>
-   <Fulfillments order={order} manage={()=>togglePanel('fulfillment')} reload={res.reload} busy={actionsDisabled} open={openPanel==='fulfillment'}/>
+   <Fulfillments order={order}/>
    <OrderOperations order={order} reload={res.reload} busy={actionsDisabled}/>
    <s-section heading="Customer progress">
     <Button slot="secondary-actions" disabled={actionsDisabled||financials.review||financials.mixed||order.test||!!order.cancelledAt} busy={task.busy} onClick={publishProgress}>Publish update</Button>

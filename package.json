@@ -15,10 +15,15 @@
     "test": "node --test tests/*.test.mjs",
     "check:syntax": "node scripts/check-syntax.cjs",
     "check:bundles": "node scripts/check-bundles.cjs",
+    "check:contextual-budgets": "node scripts/check-contextual-budgets.cjs",
     "build:app-home": "node scripts/build-app-home.cjs"
   },
   "devDependencies": {
+    "@preact/signals": "2.3.0",
+    "@shopify/ui-extensions": "2026.10.0",
     "esbuild": "0.28.1",
+    "preact": "10.27.2",
+    "preact-iso": "2.9.1",
     "terser": "5.51.4",
     "typescript": "5.9.3"
   },
@@ -26,5 +31,8 @@
     "@shopify/plugin-cloudflare"
   ],
   "author": "mitch",
-  "private": true
+  "private": true,
+  "overrides": {
+    "preact": "10.27.2"
+  }
 }

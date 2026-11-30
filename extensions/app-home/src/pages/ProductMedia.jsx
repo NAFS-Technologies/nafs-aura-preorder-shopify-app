@@ -7,12 +7,10 @@ const mediaTypes={IMAGE:'Image',VIDEO:'Video',EXTERNAL_VIDEO:'External video',MO
 const mediaStates={UPLOADED:'Processing',PROCESSING:'Processing',FAILED:'Failed'};
 
 function MediaDialog({mode,busy,disabled,error,onClose,onSave}){
- const modal=useRef(null);
  const [source,setSource]=useState('');
  const [mediaType,setMediaType]=useState('IMAGE');
  const [alt,setAlt]=useState(mode.item?.alt||'');
- useEffect(()=>{modal.current?.showOverlay?.();},[]);
- const close=()=>{if(modal.current?.hideOverlay)modal.current.hideOverlay();else onClose();};
+ const close=onClose;
  const titles={url:'Add media from URL',alt:'Edit alt text',remove:'Remove product media'};
  const labels={url:'Add media',alt:'Save',remove:'Remove'};
  const incomplete=mode.kind==='url'?!source.trim():mode.kind==='alt'?alt.trim()===(mode.item.alt||''):false;
@@ -20,7 +18,7 @@ function MediaDialog({mode,busy,disabled,error,onClose,onSave}){
  const submit=async()=>{
   if(await onSave({source,mediaType,alt}))close();
  };
- return <s-modal ref={modal} heading={titles[mode.kind]} onAfterHide={onClose}>
+ return <s-section heading={titles[mode.kind]}>
   <s-stack gap="base">
    <ErrorBanner error={error}/>
    {preview?<s-thumbnail size="large" src={preview} alt={mode.item.alt||'Selected product media'}/>:null}
@@ -32,9 +30,9 @@ function MediaDialog({mode,busy,disabled,error,onClose,onSave}){
     details="Describe what the media shows." onInput={event=>setAlt(event.currentTarget.value)}/>:null}
    {mode.kind==='remove'?<s-paragraph>{t('media.removeItemProduct')}</s-paragraph>:null}
   </s-stack>
-  <Button slot="primary-action" primary busy={busy} tone={mode.kind==='remove'?'critical':undefined} disabled={disabled||incomplete} onClick={submit}>{labels[mode.kind]}</Button>
-  <Button slot="secondary-actions" disabled={busy} onClick={close}>Cancel</Button>
- </s-modal>;
+  <Button primary busy={busy} tone={mode.kind==='remove'?'critical':undefined} disabled={disabled||incomplete} onClick={submit}>{labels[mode.kind]}</Button>
+  <Button disabled={busy} onClick={close}>Cancel</Button>
+ </s-section>;
 }
 
 export function ProductMedia({product,disabled=false,onSaved,onBusyChange,refreshKey=0}){
@@ -65,7 +63,7 @@ export function ProductMedia({product,disabled=false,onSaved,onBusyChange,refres
  },[processing,job,task.busy]);
  useEffect(()=>{
   if(!job)return;
-  let active=true,checks=0,timer;
+  let active=true,checks=0,timer=0;
   setJobMessage('');
   const check=async()=>{
    try{
@@ -78,17 +76,17 @@ export function ProductMedia({product,disabled=false,onSaved,onBusyChange,refres
      toast('Media order updated');
     }else if(++checks<7)timer=setTimeout(check,1000);
     else setJobMessage('Shopify is still updating the media order.');
-   }catch(error){if(active)setJobMessage(error.message);}
+   }catch(error){if(active)setJobMessage(error instanceof Error?error.message:'Could not check the media job.');}
   };
   timer=setTimeout(check,500);
   return()=>{active=false;clearTimeout(timer);};
  },[job,jobCheck]);
 
  const order=()=>media.map(item=>item.id);
- const open=(kind,item)=>{task.setError('');setEditor({kind,item,order:order()});};
+ const open=(kind,item=null)=>{task.setError('');setEditor({kind,item,order:order()});};
  const pickFiles=()=>task.run(async()=>{
   const activity=await shopify.intents.invoke({action:'pick',type:'shopify/File',data:{mediaTypes:PRODUCT_MEDIA_FILE_TYPES,multiSelect:true,unselectedFiles:order()}});
-  const result=activity?.complete?await activity.complete:activity;
+  const result=await activity.complete;
   if(result?.code==='closed')return;
   if(result?.code!=='ok')throw Error(t('media.shopifyDidNot'));
   if(await addProductMediaFiles(product.id,result.data?.ids)){
@@ -120,8 +118,8 @@ export function ProductMedia({product,disabled=false,onSaved,onBusyChange,refres
  });
 
  return <s-section heading="Media">
-  <Button slot="secondary-actions" disabled={locked} onClick={pickFiles}>Add media</Button>
-  <Button slot="secondary-actions" disabled={locked} onClick={()=>open('url')}>Add from URL</Button>
+  <Button disabled={locked} onClick={pickFiles}>Add media</Button>
+  <Button disabled={locked} onClick={()=>open('url')}>Add from URL</Button>
   <s-stack gap="base">
    <ErrorBanner error={gallery.error||(!editor?task.error:'')}/>
    {gallery.error||processing||(!editor&&task.error)?<Button busy={gallery.loading} disabled={saving} onClick={()=>{task.setError('');gallery.reload();}}>Refresh media</Button>:null}
