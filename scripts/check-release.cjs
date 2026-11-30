@@ -2,6 +2,7 @@ const fs=require('node:fs'),crypto=require('node:crypto'),vm=require('node:vm'),
 const manifest=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 const {key,value}=manifest,payload=JSON.parse(value);
 if(!Array.isArray(payload)||payload.some(x=>typeof x!=='string')||JSON.stringify(payload)!==value)throw Error('Invalid release payload.');
+if(Buffer.byteLength(value,'utf8')>120000)throw Error('Release data exceeds the conservative Shopify JSON budget.');
 const digest=crypto.createHash('sha256').update(value).digest('hex');
 if(key!=='app_home_'+digest.slice(0,24))throw Error('Release key mismatch.');
 const code=fs.readFileSync('extensions/app-home/dist/app-home.js','utf8');

@@ -2,7 +2,7 @@ const {createHash}=require('node:crypto');
 const ts=require('typescript');
 
 const target='admin.app.home.render';
-const isPayload=text=>text.length>=8&&(/[a-z][,.?!’:%)]? [a-z]/i.test(text)||/\{\w/.test(text));
+const isPayload=text=>text.length>=16||text.length>=8&&(/[a-z][,.?!’:%)]? [a-z]/i.test(text)||/\{\w/.test(text));
 
 // Keep static text and GraphQL selections as data. The released app checks the exact
 // payload digest before using either kind of string, and never loads executable code.

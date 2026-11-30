@@ -18,16 +18,10 @@ function MoneyInput({label,value,currency,onChange,disabled=false,required=false
 }
 
 function EditorDialog({title,action,onSave,onClose,disabled,busy,error,critical=false,secondary=null,children}){
- const modal=useRef(null);
- useEffect(()=>{modal.current?.showOverlay?.();},[]);
- const close=()=>{if(modal.current?.hideOverlay)modal.current.hideOverlay();else onClose();};
- return <s-modal ref={modal} heading={title} onAfterHide={onClose}>
-  <s-stack gap="base"><ErrorBanner error={error}/>{children}</s-stack>
-  <Button primary slot="primary-action" tone={critical?'critical':undefined}
-   disabled={disabled} busy={busy} onClick={()=>onSave(close)}>{action}</Button>
-  <Button slot="secondary-actions" disabled={busy} onClick={close}>Cancel</Button>
-  {secondary}
- </s-modal>;
+ const close=onClose;
+ return <s-section heading={title}><s-stack gap="base"><ErrorBanner error={error}/>{children}
+  <s-stack direction="inline" gap="small"><Button primary tone={critical?'critical':undefined} disabled={disabled} busy={busy} onClick={()=>onSave(close)}>{action}</Button><Button disabled={busy} onClick={close}>Cancel</Button>{secondary}</s-stack>
+ </s-stack></s-section>;
 }
 
 function VariantEditor({snapshot,variant,commit,dismiss,locked,task}){
@@ -52,7 +46,7 @@ function VariantEditor({snapshot,variant,commit,dismiss,locked,task}){
  return <EditorDialog title={title} action={deleting?'Delete variant':'Save variant'} onSave={save} onClose={dismiss}
   busy={task.busy} error={task.error} critical={deleting}
   disabled={locked||(!deleting&&(!priceReady||(!variant&&!choiceReady)||variant&&equal(fields,original)))}
-  secondary={canDelete&&!deleting?<Button slot="secondary-actions" variant="tertiary" tone="critical" disabled={locked}
+  secondary={canDelete&&!deleting?<Button variant="tertiary" tone="critical" disabled={locked}
    onClick={()=>{task.setError('');setDeleting(true);}}>Delete variant</Button>:null}>
   {deleting?<s-paragraph>Delete {variantName(variant)}{t('variants.productOtherVariants')}</s-paragraph>:
   <>
@@ -112,7 +106,7 @@ function OptionEditor({snapshot,option,commit,dismiss,locked,task}){
  };
  return <EditorDialog title={deleting?'Remove option':option?'Edit option':'Add option'} action={deleting?'Remove option':'Save option'}
   onSave={save} onClose={dismiss} disabled={locked||(!deleting&&!dirty)} busy={task.busy} error={task.error}
-  critical={deleting} secondary={option&&!deleting?<Button slot="secondary-actions" variant="tertiary" tone="critical"
+  critical={deleting} secondary={option&&!deleting?<Button variant="tertiary" tone="critical"
    disabled={locked} onClick={()=>{task.setError('');setDeleting(true);}}>Remove option</Button>:null}>
   {deleting?<s-paragraph>Remove {option.name}{t('variants.productShopifyKeeps')}</s-paragraph>:<>
    <Field label="Option name" value={name} disabled={locked} required onChange={setName}/>

@@ -3,7 +3,7 @@ on:
   push:
     branches: [main, 'feat/**', 'fix/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/roadmap-**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
         run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" node scripts/check-syntax.cjs
       - name: Bundle extension entrypoints
         run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" node scripts/check-bundles.cjs
+      - name: Check native contextual extension budgets and locales
+        run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" npm run check:contextual-budgets
       - name: Build exact App Home release and enforce Shopify size limit
         run: NODE_PATH="$RUNNER_TEMP/preorder-checks/node_modules" npm run build:app-home -- --release-data "$RUNNER_TEMP/aura-release"
       - name: Validate release manifest and generated JavaScript

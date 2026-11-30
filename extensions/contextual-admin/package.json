@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "dependencies": {
-    "preact": "^10.10.x",
-    "@shopify/ui-extensions": "~2026.10.0"
+    "preact": "10.27.2",
+    "@shopify/ui-extensions": "2026.10.0"
   }
 }
