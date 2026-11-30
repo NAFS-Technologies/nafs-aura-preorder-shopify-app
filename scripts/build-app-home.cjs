@@ -21,6 +21,7 @@ async function buildAppHome(){
   platform:'browser',
   format:'iife',
   target:'es2020',
+  nodePaths:(process.env.NODE_PATH||'').split(path.delimiter).filter(Boolean),
   // Classic Preact JSX passes children directly, reducing repeated props in this bundle.
   jsx:'transform',
   jsxFactory:'createElement',
@@ -50,6 +51,7 @@ async function buildAppHome(){
   compress:{passes:4,toplevel:true},
   sourceMap:release?false:{content:sourceMap.text,filename:'app-home.js',url:'app-home.js.map'},
  });
+ if(!code)throw Error('App Home build returned no JavaScript.');
  const size=brotliCompressSync(code).length;
  if(size>64*1024)throw Error('Aura App Home exceeds Shopify’s 64 KiB limit ('+size+' bytes).');
  await mkdir(path.dirname(outfile),{recursive:true});

@@ -3,13 +3,14 @@ import {admin,toMinor} from './shopify.mjs';
 import {atomicWrite,privateWrite} from './storage.mjs';
 import {financials,orderProof,orderStatus} from './store-v2.mjs';
 import {operationsState} from './operations.mjs';
+import {paymentInProgress,editInProgress,returnInProgress} from './order-action-locks.mjs';
 
 const cancellablePayments=['EXPIRED','VOIDED','AUTHORIZED','PARTIALLY_PAID','PAID'];
 const authorizationKinds=['AUTHORIZATION','EMV_AUTHORIZATION'];
 export const cancellationReasons=['CUSTOMER','DECLINED','FRAUD','INVENTORY','OTHER','STAFF'];
 const shopMoney='shopMoney{amount currencyCode}';
 const presentment='presentmentMoney{amount currencyCode}';
-export const cancellationSnapshotQuery=`query AuraCancellationSnapshot($id:ID!,$key:String!,$editKey:String!){
+export const cancellationSnapshotQuery=`query AuraCancellationSnapshot($id:ID!,$key:String!,$editKey:String!,$returnKey:String!){
  order(id:$id){
   id updatedAt cancelledAt closedAt test tags displayFinancialStatus displayFulfillmentStatus returnStatus
   presentmentCurrencyCode restockable canNotifyCustomer refundable
@@ -28,7 +29,7 @@ export const cancellationSnapshotQuery=`query AuraCancellationSnapshot($id:ID!,$
   paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value}
   lineItems(first:100){nodes{id quantity currentQuantity discountedTotalSet{${shopMoney}} sellingPlan{name sellingPlanId} product{id tags}} pageInfo{hasNextPage}}
  }
- currentAppInstallation{id request:metafield(namespace:"aura_preorders",key:$key){value compareDigest} itemEdit:metafield(namespace:"aura_preorders",key:$editKey){value}}
+ currentAppInstallation{id request:metafield(namespace:"aura_preorders",key:$key){value compareDigest} itemEdit:metafield(namespace:"aura_preorders",key:$editKey){value} returnWrite:metafield(namespace:"aura_preorders",key:$returnKey){value}}
 }`;
 export const requestCancellationMutation=`mutation CancelAuraPreorder($id:ID!,$reason:OrderCancelReason!,$refund:Boolean!,$restock:Boolean!,$notifyCustomer:Boolean!){
  orderCancel(orderId:$id,reason:$reason,refundMethod:{originalPaymentMethodsRefund:$refund},restock:$restock,notifyCustomer:$notifyCustomer){
@@ -53,7 +54,7 @@ function cancellationQuote(order){
  const stage=orderStatus(order);
  if(funds.review||funds.mixed||!['Pending','Request confirmed','Confirmed'].includes(stage)||funds.total<=0||
   ops.receipts.length||ops.issues.some(issue=>issue.status==='Open')||
-  ['pending','partial'].includes(JSON.parse(order.paymentAction?.value||'null')?.status)||
+  paymentInProgress(order.paymentAction)||
   fulfillmentsCount?.precision!=='EXACT'||fulfillmentsCount.count!==0||!Array.isArray(transactions)||
   transactionsCount?.precision!=='EXACT'||transactionsCount.count!==transactions.length||
   transactions.some(tx=>tx.test||!['FAILURE','SUCCESS'].includes(tx.status)))return null;
@@ -96,14 +97,14 @@ function cancellationQuote(order){
 async function readSnapshot(id,api){
  if(!/^gid:\/\/shopify\/Order\/\d+$/.test(id||''))throw Error(t('orderMessages.cancellation.invalid'));
  const suffix=id.split('/').at(-1),key='unpaid_cancel_'+suffix;
- const {order,currentAppInstallation:app}=await api(cancellationSnapshotQuery,{id,key,editKey:'item_edit_'+suffix});
+ const {order,currentAppInstallation:app}=await api(cancellationSnapshotQuery,{id,key,editKey:'item_edit_'+suffix,returnKey:'aura_return_write_'+suffix});
  if(order?.id!==id||!orderProof(order)||!app?.id)throw Error(t('orderMessages.cancellation.unavailable'));
  const request=app.request?JSON.parse(app.request.value):null;
  if(request&&(!['ready','started','submitted'].includes(request.status)||
   request.status==='submitted'&&!/^gid:\/\/shopify\/Job\/.+$/.test(request.jobId||''))){
   throw Error(t('orderMessages.cancellation.requestData'));
  }
- const editing=JSON.parse(app.itemEdit?.value||'null')?.pending===true;
+ const editing=editInProgress(app.itemEdit)||returnInProgress(app.returnWrite);
  return {order,owner:app.id,field:{key,raw:app.request},request,editing};
 }
 

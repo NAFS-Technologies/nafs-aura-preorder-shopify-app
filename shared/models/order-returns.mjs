@@ -1,6 +1,7 @@
 import {admin,toMinor} from './shopify.mjs';
 import {atomicWrite,privateWrite} from './storage.mjs';
 import {financials,getOrder,orderProof} from './store-v2.mjs';
+import {paymentInProgress,cancellationInProgress,editInProgress} from './order-action-locks.mjs';
 
 const page='pageInfo{hasNextPage}';
 const money='shopMoney{amount currencyCode}';
@@ -8,8 +9,8 @@ const bothMoney=money+' presentmentMoney{amount currencyCode}';
 const summary='id name status createdAt totalQuantity';
 const nativeLine='fulfillmentLineItem{id lineItem{id title variantTitle}}';
 const result='return{id status} userErrors{message}';
-const lock='currentAppInstallation{id state:metafield(namespace:"aura_preorders",key:$key){value compareDigest}}';
-export const RETURNS_LIST='query AuraReturns($id:ID!,$key:String!){order(id:$id){id closedAt totalReceivedSet{'+money+'} paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value} returns(first:50){nodes{'+summary+'} '+page+'}} '+lock+'}';
+const lock='currentAppInstallation{id state:metafield(namespace:"aura_preorders",key:$key){value compareDigest} cancellation:metafield(namespace:"aura_preorders",key:$cancelKey){value} itemEdit:metafield(namespace:"aura_preorders",key:$editKey){value}}';
+export const RETURNS_LIST='query AuraReturns($id:ID!,$key:String!,$cancelKey:String!,$editKey:String!){order(id:$id){id closedAt totalReceivedSet{'+money+'} paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value} returns(first:50){nodes{'+summary+'} '+page+'}} '+lock+'}';
 export const RETURNABLE_LINES='query AuraReturnableLines($id:ID!){returnableFulfillments(orderId:$id,first:6){nodes{returnableFulfillmentLineItems(first:25){nodes{quantity '+nativeLine+'} '+page+'}} '+page+'} returnReasonDefinitions(first:100){nodes{id name deleted} '+page+'}}';
 export const RETURN_DETAIL='query AuraReturn($id:ID!){return(id:$id){'+summary+' order{id totalReceivedSet{'+money+'}} exchangeLineItems(first:1){nodes{id}} refunds(first:1){nodes{id}} returnLineItems(first:25){nodes{...on ReturnLineItem{id quantity processableQuantity processedQuantity refundedQuantity returnReasonNote returnReasonDefinition{name} '+nativeLine+'}} '+page+'} reverseFulfillmentOrders(first:4){nodes{id status thirdPartyConfirmation{__typename} lineItems(first:25){nodes{id totalQuantity dispositions{quantity type} fulfillmentLineItem{id}} '+page+'} reverseDeliveries(first:5){nodes{id deliverable{...on ReverseDeliveryShippingDeliverable{tracking{number carrierName url} label{publicFileUrl}}}} '+page+'}} '+page+'}}}';
 export const RETURN_LOCATIONS='query AuraReturnLocations{locations(first:50,includeInactive:false,includeLegacy:false){nodes{id name isActive} '+page+'}}';
@@ -59,26 +60,28 @@ function readLock(raw){
  return state?.phase==='started';
 }
 async function readList(orderId,api){
- const key=getKey(orderId),{order,currentAppInstallation:app}=await api(RETURNS_LIST,{id:orderId,key});
+ const key=getKey(orderId),suffix=orderId.split('/').at(-1),{order,currentAppInstallation:app}=await api(RETURNS_LIST,{id:orderId,key,cancelKey:'unpaid_cancel_'+suffix,editKey:'item_edit_'+suffix});
  if(order?.id!==orderId||!app?.id||!Array.isArray(order.returns?.nodes))throw Error('Shopify returns are unavailable.');
- return {order,owner:app.id,field:{key,raw:app.state},locked:readLock(app.state)};
+ return {order,owner:app.id,field:{key,raw:app.state},locked:readLock(app.state),conflict:paymentInProgress(order.paymentAction)||cancellationInProgress(app.cancellation)||editInProgress(app.itemEdit)};
 }
 export async function listOrderReturns(orderId,api=admin){
- const {order,locked}=await readList(orderId,api);
- return {returns:order.returns.nodes,hasMore:order.returns.pageInfo.hasNextPage,locked};
+ const {order,locked,conflict}=await readList(orderId,api);
+ return {returns:order.returns.nodes,hasMore:order.returns.pageInfo.hasNextPage,locked:locked||conflict};
 }
 async function returnWrite(orderId,kind,prepare,api){
- const {owner,field,locked}=await readList(orderId,api);
- if(locked)throw Error(uncertain);
+ const {owner,field,locked,conflict}=await readList(orderId,api);
+ if(locked||conflict)throw Error(uncertain);
  const {metafields}=await atomicWrite(api,[privateWrite(owner,field,{phase:'started'})]);
  const digest=metafields?.[0]?.compareDigest;
  if(!digest)throw Error(uncertain);
  const release=()=>atomicWrite(api,[privateWrite(owner,{key:field.key,raw:{compareDigest:digest}},{phase:'idle'})]);
  let variables;
  try{
-  const {order}=await readList(orderId,api);
-  if(['pending','partial'].includes(JSON.parse(order.paymentAction?.value||'null')?.status))throw Error(stale);
+  const before=await readList(orderId,api);
+  if(before.conflict||before.field.raw?.compareDigest!==digest)throw Error(stale);
   variables=await prepare();
+  const after=await readList(orderId,api);
+  if(after.conflict||after.field.raw?.compareDigest!==digest)throw Error(stale);
  }
  catch(error){await release();throw error;}
  const [key,query]=RETURN_DEF[kind];

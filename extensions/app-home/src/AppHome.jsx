@@ -47,7 +47,8 @@ function CurrentPage(){
  useLayoutEffect(()=>{if(wasPush)scrollTo(0,0);},[path]);
  const [base,id]=path.match(/^(.*)\/([^/]+)$/)?.slice(1)||[];
  const Page=pages[path]||pages[base+'/:id']||NotFound;
- return <Page key={path} id={decodeURIComponent(id||'')}/>;
+ let decoded;try{decoded=decodeURIComponent(id||'');}catch{return <NotFound/>;}
+ return <Page key={path} id={decoded}/>;
 }
 
 export default async()=>{render(<App/>,document.body);};

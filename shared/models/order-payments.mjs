@@ -2,17 +2,18 @@ import {t} from './i18n.mjs';
 import {admin,currencyDigits,toMinor} from './shopify.mjs';
 import {atomicWrite} from './storage.mjs';
 import {financials,getOrder,orderProof} from './store-v2.mjs';
+import {cancellationInProgress,returnInProgress,editInProgress} from './order-action-locks.mjs';
 
 const KEY='preorder_payment_action_v1';
 const PRESENTMENT='presentmentMoney{amount currencyCode}';
 const UNSETTLED=['PENDING','AWAITING_RESPONSE','UNKNOWN'];
 const NETWORK_ERROR='Shopify did not confirm the result. Check the payment status before taking another action.';
 
-const paymentQuery=`query AuraOrderPaymentActions($id:ID!,$refund:Boolean!,$cancellationKey:String!,$returnKey:String!){
+const paymentQuery=`query AuraOrderPaymentActions($id:ID!,$refund:Boolean!,$cancellationKey:String!,$returnKey:String!,$editKey:String!){
  order(id:$id){
   id updatedAt edited canNotifyCustomer capturable refundable returnStatus presentmentCurrencyCode
   totalOutstandingSet{${PRESENTMENT}} totalCapturableSet{${PRESENTMENT}}
-  transactionsCount{count}
+  transactionsCount{count precision}
   transactions(first:25){id kind status test gateway formattedGateway manualPaymentGateway createdAt
    authorizationExpiresAt manuallyCapturable parentTransaction{id} amountSet{${PRESENTMENT}} totalUnsettledSet{${PRESENTMENT}}}
   suggestedRefund(suggestFullRefund:true,refundShipping:true) @include(if:$refund){
@@ -21,7 +22,7 @@ const paymentQuery=`query AuraOrderPaymentActions($id:ID!,$refund:Boolean!,$canc
   }
   attempt:metafield(namespace:"$app",key:"${KEY}"){value compareDigest}
  }
- currentAppInstallation{cancellation:metafield(namespace:"aura_preorders",key:$cancellationKey){value} returnWrite:metafield(namespace:"aura_preorders",key:$returnKey){value}}
+ currentAppInstallation{cancellation:metafield(namespace:"aura_preorders",key:$cancellationKey){value} returnWrite:metafield(namespace:"aura_preorders",key:$returnKey){value} itemEdit:metafield(namespace:"aura_preorders",key:$editKey){value}}
 }`;
 const invoiceMutation=`mutation AuraSendBalanceInvoice($id:ID!,$email:EmailInput!){
  orderInvoiceSend(id:$id,email:$email){order{id} userErrors{message}}
@@ -88,20 +89,18 @@ async function loadPaymentActions(order,api,now,reservationId){
  const eligible=funds&&!funds.review;
  const refund=!!(eligible&&funds.verified&&order.displayFinancialStatus==='PAID'&&funds.outstanding<=0);
  const suffix=order.id.split('/').at(-1);
- const {order:state,currentAppInstallation}=await api(paymentQuery,{id:order.id,refund,cancellationKey:'unpaid_cancel_'+suffix,returnKey:'aura_return_write_'+suffix});
+ const {order:state,currentAppInstallation}=await api(paymentQuery,{id:order.id,refund,cancellationKey:'unpaid_cancel_'+suffix,returnKey:'aura_return_write_'+suffix,editKey:'item_edit_'+suffix});
  if(state?.id!==order.id||state.updatedAt!==order.updatedAt)throw Error(t('orderMessages.payments.stale'));
- const cancellation=currentAppInstallation?.cancellation;
- const cancelling=cancellation&&JSON.parse(cancellation.value)?.status!=='ready';
- const returning=JSON.parse(currentAppInstallation?.returnWrite?.value||'null')?.phase==='started';
+ const conflict=cancellationInProgress(currentAppInstallation?.cancellation)||returnInProgress(currentAppInstallation?.returnWrite)||editInProgress(currentAppInstallation?.itemEdit);
  const {transactions=[],presentmentCurrencyCode:currency}=state;
  const attempt=attemptState(state.attempt,transactions),digest=state.attempt?.compareDigest??null;
  const outstanding=amountIn(state.totalOutstandingSet,currency);
  const capturable=amountIn(state.totalCapturableSet,currency);
  const revision=JSON.stringify([order.updatedAt,digest]);
  const actions={};
- const settled=transactions.length===state.transactionsCount?.count&&
+ const settled=state.transactionsCount?.precision==='EXACT'&&transactions.length===state.transactionsCount.count&&
   !transactions.some(transaction=>UNSETTLED.includes(transaction.status));
- if(!eligible||cancelling||returning||(attempt?.status==='pending'&&attempt.id!==reservationId)||!settled)return {attempt,actions,transactions,digest};
+ if(!eligible||conflict||attempt?.status==='partial'||(attempt?.status==='pending'&&attempt.id!==reservationId)||!settled)return {attempt,actions,transactions,digest};
 
  const recipient=order.email;
  if(state.canNotifyCustomer&&recipient&&outstanding>0&&capturable===0&&!state.capturable&&['PENDING','PARTIALLY_PAID'].includes(order.displayFinancialStatus)){

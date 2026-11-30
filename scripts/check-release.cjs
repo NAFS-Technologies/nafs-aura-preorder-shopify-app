@@ -1,0 +1,12 @@
+const fs=require('node:fs'),crypto=require('node:crypto'),vm=require('node:vm'),zlib=require('node:zlib');
+const manifest=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+const {key,value}=manifest,payload=JSON.parse(value);
+if(!Array.isArray(payload)||payload.some(x=>typeof x!=='string')||JSON.stringify(payload)!==value)throw Error('Invalid release payload.');
+const digest=crypto.createHash('sha256').update(value).digest('hex');
+if(key!=='app_home_'+digest.slice(0,24))throw Error('Release key mismatch.');
+const code=fs.readFileSync('extensions/app-home/dist/app-home.js','utf8');
+new vm.Script(code);
+if(!code.includes(key)||!code.includes(digest))throw Error('Release does not refer to its manifest.');
+const compressed=zlib.brotliCompressSync(code).length;
+if(compressed>65536)throw Error('Release exceeds App Home budget.');
+console.log('Verified App Home release: '+compressed+'/65536 bytes; '+payload.length+' versioned strings.');

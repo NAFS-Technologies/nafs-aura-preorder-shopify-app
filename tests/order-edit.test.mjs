@@ -71,3 +71,8 @@ test('changed quote and unknown commit results prevent a second edit submission'
  await assert.rejects(saveItemEdit(id,session,preview,{},api),/did not confirm/);
  assert.equal(writes.length,2);
 });
+
+test('item editing is unavailable while a payment outcome is uncertain',async()=>{
+ const {id,api,order}=setup();order.paymentAction={value:'{"status":"partial"}'};
+ await assert.rejects(beginItemEdit(id,api),/cannot edit/);
+});

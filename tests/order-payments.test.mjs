@@ -18,11 +18,11 @@ const invoiceOrder={id,name:'#1018',updatedAt:createdAt,test:false,tags:[ORDER_T
  totalPriceSet:bag(100),currentTotalPriceSet:bag(100),netPaymentSet:bag(50),totalOutstandingSet:bag(50),paymentTerms:{id:'terms'},
  lineItems:{nodes:[{quantity:1,currentQuantity:1,discountedTotalSet:bag(100),product:{tags:[PRODUCT_TAG]},sellingPlan:{name:'Aura Preorder · 50% advance',sellingPlanId:'gid://shopify/SellingPlan/1'}}]}};
 const paymentState={id,updatedAt:createdAt,canNotifyCustomer:true,capturable:false,refundable:false,presentmentCurrencyCode:'USD',totalOutstandingSet:bag(50),
- totalCapturableSet:bag(0),transactions:[sale],transactionsCount:{count:1}};
+ totalCapturableSet:bag(0),transactions:[sale],transactionsCount:{count:1,precision:'EXACT'}};
 const paid={displayFinancialStatus:'PAID',netPaymentSet:bag(100),totalOutstandingSet:bag(0)};
 const suggestion={kind:'SUGGESTED_REFUND',parentTransaction:{id:saleId},gateway:sale.gateway,maximumRefundableSet:bag(50)};
 const refundable={refundable:true,totalOutstandingSet:bag(0),suggestedRefund:{maximumRefundableSet:bag(40),suggestedTransactions:[suggestion]}};
-const splitPayment={...refundable,transactions:[sale,{...sale,id:secondSaleId}],transactionsCount:{count:2},
+const splitPayment={...refundable,transactions:[sale,{...sale,id:secondSaleId}],transactionsCount:{count:2,precision:'EXACT'},
  suggestedRefund:{maximumRefundableSet:bag(70),suggestedTransactions:[suggestion,{...suggestion,parentTransaction:{id:secondSaleId}}]}};
 const refundTransaction=(id,parentId,amount,status)=>({id,kind:'REFUND',parentTransaction:{id:parentId},amountSet:bag(amount),status});
 const refundResponse=(...nodes)=>({refundCreate:{refund:{id:'refund-id',transactions:{nodes}},userErrors:[]}});
@@ -93,7 +93,7 @@ test('capture requires the sole full, matching authorization and blocks an uncon
  await assert.rejects(()=>executeOrderPayment(id,'capture',actions.capture,{},api),/Payment details changed/);
  assert.equal(writes.length,1);
  state.transactions=[authorization,{...sale,kind:'CAPTURE',parentTransaction:{id:authId}}];
- state.transactionsCount={count:2};
+ state.transactionsCount={count:2,precision:'EXACT'};
  const confirmed=await readOrderPayments(order,api);
  assert.equal(confirmed.attempt.status,'completed');
  assert.deepEqual(confirmed.actions,{});
@@ -148,7 +148,7 @@ test('mixed split leg outcomes stay locked while pending and show the confirmed 
  assert.equal(pending.refunded,3000);
  const saleTransactions=[...state.transactions];
  state.transactions=[...saleTransactions,succeeded,{...waiting,id:'another-refund',status:'SUCCESS'}];
- state.transactionsCount={count:4};
+ state.transactionsCount={count:4,precision:'EXACT'};
  assert.equal((await readOrderPayments(order,api)).attempt.status,'pending');
  assert.deepEqual((await readOrderPayments(order,api)).actions,{});
  await assert.rejects(()=>executeOrderPayment(id,'refund',quote,values,api),/Payment details changed/);
@@ -157,6 +157,7 @@ test('mixed split leg outcomes stay locked while pending and show the confirmed 
  assert.equal(settled.status,'partial');
  assert.equal(settled.refunded,3000);
  assert.equal(settled.failed,2000);
+ assert.deepEqual((await readOrderPayments(order,api)).actions,{});
  assert.equal(writes.length,1);
 });
 
@@ -198,4 +199,13 @@ test('test, cancelled, mixed and payment-review orders have no actions',async()=
   const {order,api}=fixture(patch);
   assert.deepEqual((await readOrderPayments(order,api)).actions,{});
  }
+});
+
+test('payment actions require exact transaction evidence and reject pending item edits',async()=>{
+ const {order,api,installation,state}=fixture();
+ installation.itemEdit={value:'{"pending":true}'};
+ assert.deepEqual((await readOrderPayments(order,api)).actions,{});
+ installation.itemEdit={value:'{"pending":false}'};
+ state.transactionsCount={count:1,precision:'AT_LEAST'};
+ assert.deepEqual((await readOrderPayments(order,api)).actions,{});
 });
