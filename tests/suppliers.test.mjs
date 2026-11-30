@@ -29,6 +29,7 @@ test('purchase supplier snapshots use verified active directory identities',asyn
 test('supplier validation rejects unusable contacts and variant IDs',()=>{
  assert.throws(()=>supplierInput({...input,email:'invalid'}),/email/);
  assert.throws(()=>supplierInput({...input,currency:'XXX'}),/currency/);
+ assert.throws(()=>supplierInput({...input,currency:'USDX'}),/currency/);
  assert.throws(()=>supplierInput({...input,leadDays:-1}),/Lead time/);
  assert.throws(()=>supplierInput({...input,variants:[{id:'1'}]}),/product variants/);
 });

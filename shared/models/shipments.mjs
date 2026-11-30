@@ -22,8 +22,8 @@ function cost(value,currency){
  const n=toMinor(String(value),currency);if(n<0||n>100000000000)throw Error('Enter nonnegative shipment costs.');return n;
 }
 function normalize(input){
- const currency=cleanText(input.currency,3).toUpperCase();if(!Intl.supportedValuesOf('currency').includes(currency))throw Error('Enter a valid shipment currency.');
- const eta=cleanText(input.eta,10);if(eta&&(!/^\d{4}-\d{2}-\d{2}$/.test(eta)||!Number.isFinite(Date.parse(eta))||new Date(eta+'T00:00:00Z').toISOString().slice(0,10)!==eta))throw Error('Select a valid arrival date.');
+ const currency=cleanText(input.currency,4).toUpperCase();if(!Intl.supportedValuesOf('currency').includes(currency))throw Error('Enter a valid shipment currency.');
+ const eta=cleanText(input.eta,32);if(eta&&(!/^\d{4}-\d{2}-\d{2}$/.test(eta)||!Number.isFinite(Date.parse(eta))||new Date(eta+'T00:00:00Z').toISOString().slice(0,10)!==eta))throw Error('Select a valid arrival date.');
  const trackingUrl=cleanText(input.trackingUrl,600);if(trackingUrl){let url;try{url=new URL(trackingUrl);}catch{}if(url?.protocol!=='https:'||url.username||url.password)throw Error('Tracking links must be valid HTTPS URLs.');}
  const costs={freight:cost(input.costs?.freight,currency),duty:cost(input.costs?.duty,currency),other:cost(input.costs?.other,currency)};
  if(input.costsFinal&&Object.values(costs).some(n=>n===null))throw Error('Enter all final costs, including zero where none applies.');

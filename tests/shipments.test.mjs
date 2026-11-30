@@ -64,6 +64,8 @@ test('receipt conflict never partially persists and corrections require notes',a
 });
 test('final costs distinguish unknown from zero and never convert currencies',async()=>{
  const {s,input,change}=await fixture();
+ await assert.rejects(saveShipment(shipmentId,{...input,currency:'USDX'},(await shipments(s.api)).digest,s.api),/valid shipment currency/);
+ await assert.rejects(saveShipment(shipmentId,{...input,eta:'2026-12-20-extra'},(await shipments(s.api)).digest,s.api),/valid arrival date/);
  assert.deepEqual(shipmentCosts(s.read(SHIPMENTS_KEY).shipments[0]),{currency:'BDT',total:1200,final:false});
  await change('depart');
  await assert.rejects(saveShipment(shipmentId,{...input,costsFinal:true},(await shipments(s.api)).digest,s.api),/reason/);

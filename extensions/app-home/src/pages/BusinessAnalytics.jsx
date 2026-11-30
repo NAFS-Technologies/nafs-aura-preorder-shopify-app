@@ -1,0 +1,40 @@
+import {useState} from 'preact/hooks';
+import {businessAnalytics} from '../../../../shared/models/advanced-analytics.mjs';
+import {recentWindow} from '../../../../shared/models/native-report.mjs';
+import {format} from '../../../../shared/models/shopify.mjs';
+import {Button,ErrorBanner,Loading,LocalTable,Metric,ResponsiveGrid,ViewGroup,useReadList} from '../ui/Native.jsx';
+import {formatDate} from '../ui/presentation.mjs';
+const cashFields=[['Order value','orderValue'],['Native cash collected','nativeCash'],['External cash unreconciled','externalCash'],['External cash already in native','externalInNative'],['Shopify outstanding','nativeOutstanding'],['Operational balance due','operationalOutstanding']];
+const average=c=>c.count?(c.days/c.count).toFixed(1)+' days':'—';
+const contribution=(row,kind)=>row[kind+'Lines']?format(row[kind+'Contribution'],row.currency):'—';
+export function BusinessAnalyticsV2(){
+ const [range,setRange]=useState(recentWindow),[applied,setApplied]=useState(recentWindow),[view,setView]=useState('Products');
+ const report=useReadList(()=>businessAnalytics(applied.from,applied.to),'business-analytics:'+JSON.stringify(applied)),data=report.data;
+ return <s-page heading="Business analytics" inlineSize="large"><s-link slot="breadcrumb-actions" href="/analytics">Analytics</s-link>
+  <Button slot="secondary-actions" busy={report.loading} onClick={report.reload}>Refresh</Button>
+  <s-stack gap="base"><s-section heading="Reporting cohort"><ResponsiveGrid columns="1fr 1fr auto"><s-date-field label="From (UTC)" value={range.from} onChange={e=>setRange({...range,from:e.currentTarget.value})}/><s-date-field label="Through (UTC)" value={range.to} onChange={e=>setRange({...range,to:e.currentTarget.value})}/><Button disabled={report.loading} onClick={()=>setApplied({...range})}>Apply dates</Button></ResponsiveGrid><s-paragraph color="subdued">Customer metrics cover preorders created in this period. Supplier metrics cover purchase orders marked as ordered in this period. Source costs and payment balances use their current recorded state.</s-paragraph></s-section>
+   <ErrorBanner error={report.error}/>{report.loading&&!data?<Loading label="Loading order and procurement sources"/>:null}
+   {data&&!report.error?<>
+    {data.excluded.unavailable?<s-banner tone="warning">{data.excluded.unavailable} orders could not be read. Totals below cover the available qualified orders; review the exclusions before making decisions.</s-banner>:null}
+    <ResponsiveGrid columns="1fr 1fr 1fr 1fr"><Metric label="Qualified preorders" value={data.count} detail={data.verified+' with verified advances'}/><Metric label="Costed units" value={data.coverage.costedUnits+' / '+data.coverage.units} detail={data.coverage.costedLines+' of '+data.coverage.lines+' lines with complete landed costs'}/><Metric label="Tracked sourcing cycle" value={average(data.cycles.sourcing)} detail={data.cycles.sourcing.count+' orders · confirmed to arrived'}/><Metric label="Reported delivery cycle" value={average(data.cycles.delivery)} detail={data.cycles.delivery.count+' orders · created to merchant-reported delivered'}/></ResponsiveGrid>
+    <LocalTable heading="Order value and cash" label="Cash sources by currency" columns={['Currency',...cashFields.map(([label])=>label)]} rows={data.totals.map(t=>({key:t.currency,cells:[t.currency,...cashFields.map(([,field])=>format(t[field],t.currency))]}))} empty="No qualified orders in this period"/>
+    <s-paragraph color="subdued">Order value is separate from collected cash. Reconciled external receipts already appear in native cash and are never added again. Operational balance uses the local ledger for manual orders; Shopify outstanding remains visible until reconciliation. Currencies are never converted or combined.</s-paragraph>
+    <LocalTable heading="Merchandise contribution" label="Contribution by currency" columns={['Currency','Costed item value','Landed source costs','Estimated contribution','Realized contribution']} rows={data.totals.map(t=>({key:t.currency,cells:[t.currency,t.costedLines?format(t.costedValue,t.currency):'—',t.costedLines?format(t.landedCost,t.currency):'—',contribution(t,'estimated'),contribution(t,'realized')]}))} empty="No contribution data"/>
+    <s-section heading="Contribution basis"><s-stack gap="small"><s-paragraph>Contribution is discounted item value minus linked supplier and shipment costs, including damaged or missing source units. It excludes customer shipping revenue, payment fees, local delivery, labor and other operating expenses.</s-paragraph><s-paragraph>Realized contribution requires complete same-currency sourcing, final supplier and carrier invoices, closed receipts, full Shopify payment, and a merchant-reported delivery. Other fully costed lines remain estimates. Tax-inclusive, edited or refunded orders and incomplete source records are excluded. This is an operational contribution report, not accounting profit.</s-paragraph></s-stack></s-section>
+    <ViewGroup value={view} options={['Products','Campaigns']} onChange={setView}/>
+    <PerformanceTable heading={view==='Products'?'Product demand and contribution':'Campaign cohorts · current product assignment'} rows={view==='Products'?data.products:data.campaigns}/>
+    {view==='Campaigns'?<s-paragraph color="subdued">Historical campaign snapshots are unavailable. These cohorts use current product assignments. An order with products in several campaigns appears in each touched campaign; order counts must not be added across rows.</s-paragraph>:null}
+    <LocalTable heading="Supplier performance" label="Supplier performance by currency" columns={['Supplier','Currency','Purchase orders','Good / ordered units','Closed losses','Supplier commitments','Final invoices','On-time completed','Late open','Completed lead time']}
+     rows={data.suppliers.map(s=>({key:s.id,cells:[s.supplierId?<s-link href={'/procurement/suppliers/'+s.supplierId}>{s.name}</s-link>:s.name,s.currency,s.purchases,s.received+' / '+s.ordered,s.lost,(s.unknownCostOrders===s.purchases?'—':format(s.knownCost,s.currency))+(s.unknownCostOrders?' · '+s.unknownCostOrders+' incomplete':''),s.finalCostOrders+' / '+s.purchases,s.datedCompleted?s.onTime+' / '+s.datedCompleted:'—',s.lateOpen,s.leadCount?(s.leadDays/s.leadCount).toFixed(1)+' days · '+s.leadCount+' POs':'—']}))} empty="No supplier orders in this cohort"/>
+    <s-paragraph color="subdued">Supplier commitments are purchase amounts, not proof of supplier payment. On-time counts use recorded final receiving or closure dates and the PO arrival date; open late orders remain separate. Closed losses count as accounted supply, never good receipts.</s-paragraph>
+    <LocalTable heading="Contribution exclusions" label="Incomplete cost coverage" columns={['Reason','Order lines']} rows={Object.entries(data.coverage.missing).map(([reason,count])=>({key:reason,cells:[reason,count]}))} empty="No excluded contribution lines"/>
+    {data.unavailable.length?<LocalTable heading="Unavailable orders" label="Unavailable report sources" columns={['Order','Reason']} rows={data.unavailable.map(o=>({key:o.id,cells:[o.name,o.reason]}))}/>:null}
+    <s-paragraph color="subdued">Excluded orders: {data.excluded.test} test; {data.excluded.cancelled} cancelled; {data.excluded.review} requiring review; {data.excluded.unavailable} unreadable. Missing timing events are excluded from cycle averages; sample counts are shown. Report started {formatDate(data.asOf)}.</s-paragraph>
+   </>:null}
+  </s-stack>
+ </s-page>;
+}
+function PerformanceTable({heading,rows}){
+ return <LocalTable heading={heading} label={heading} columns={['Name','Currency','Orders touched','Verified orders','Units','Known item value','Costed units','Estimated contribution','Realized contribution']}
+  rows={rows.map(r=>({key:r.id+r.currency,cells:[r.title,r.currency,r.orders,r.verifiedOrders,r.units,format(r.lineValue,r.currency)+(r.unknownValueLines?' · '+r.unknownValueLines+' unpriced lines':''),r.costedUnits,contribution(r,'estimated'),contribution(r,'realized')]}))} empty="No demand in this cohort"/>;
+}

@@ -4,7 +4,7 @@ The private `procurement_allocations_v1` register links a purchase order variant
 
 All purchase orders share one compare-and-set register. Allocation saves atomically compare the register, purchase order, shipment reservations and the order operations metafield. Concurrent allocations cannot double-book a customer line. Manual receipts reduce remaining demand; receipt inconsistencies stop writes. Purchase cancellation and direct purchase receipts also compare the allocation register: linked purchase orders must receive through shipments.
 
-All saves use stable allocation IDs. An exact retry after a lost response returns the recorded allocation; stale changes fail and must be refreshed. Release preserves a reason and history and is only available before receipt and shipment commitment. A smaller allocation cannot undercut an existing reservation. The interactive register is bounded at 3,000 allocation records; overflow fails explicitly.
+All saves use stable allocation IDs. An exact retry after a lost response returns the recorded allocation; stale changes fail and must be refreshed. Release preserves a reason and history and is only available before receipt and shipment commitment. A smaller allocation cannot undercut an existing reservation. The interactive register is bounded at 3,000 allocation records and the shared 120,000-byte UTF-8 metafield guard; the byte limit can be reached sooner. Overflow fails explicitly before mutation, without truncation.
 
 ## Review
 
