@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {ORDER_TAG,PRODUCT_TAG} from '../shared/models/store-v2.mjs';
 import {
  FULFILLMENT_ACCESS_QUERY,FULFILLMENT_CREATE,FULFILLMENT_ROUTES_QUERY,FULFILLMENT_ROUTE_QUERY,
- FULFILLMENT_TRACKING_QUERY,FULFILLMENT_TRACKING_UPDATE,createOrderFulfillment,fulfillmentAccess,
- listFulfillmentRoutes,prepareFulfillment,prepareTracking,updateOrderTracking
+ FULFILLMENT_TRACKING_QUERY,FULFILLMENT_TRACKING_UPDATE,RELEASE_PREORDER_HOLD,createOrderFulfillment,fulfillmentAccess,
+ listFulfillmentRoutes,prepareFulfillment,prepareTracking,releasablePreorderHold,releasePreorderHold,updateOrderTracking
 } from '../shared/models/order-fulfillment.mjs';
 
 const gid=(type,id=1)=>'gid://shopify/'+type+'/'+id;
@@ -16,7 +16,7 @@ const money=amount=>({shopMoney:{amount,currencyCode:'BDT'}});
 const connection=nodes=>({nodes,pageInfo:{hasNextPage:false}});
 const receipt=(quantity=2,issues=[])=>({value:JSON.stringify({version:1,receipts:[{lineId,quantity}],issues,events:[]})});
 const order={
- id:orderId,updatedAt:at,tags:[ORDER_TAG],displayFinancialStatus:'PAID',paymentTerms:{id:gid('PaymentTerms')},
+ id:orderId,updatedAt:at,tags:[ORDER_TAG],test:false,displayFinancialStatus:'PAID',paymentTerms:{id:gid('PaymentTerms')},
  totalPriceSet:money('100.00'),currentTotalPriceSet:money('100.00'),netPaymentSet:money('100.00'),totalOutstandingSet:money('0.00'),
  lineItems:connection([{id:lineId,title:'Dress',quantity:2,currentQuantity:2,discountedTotalSet:money('100.00'),
   product:{tags:[PRODUCT_TAG]},sellingPlan:{sellingPlanId:gid('SellingPlan'),name:'Aura Preorder · 50% advance'}}]),
@@ -37,9 +37,12 @@ function fakeShop(initial={}){
   if(query===FULFILLMENT_ROUTES_QUERY)return {order:{id:orderId,fulfillmentOrders:connection([state.route])}};
   if(query===FULFILLMENT_ROUTE_QUERY)return {fulfillmentOrder:state.route};
   if(query===FULFILLMENT_TRACKING_QUERY)return {fulfillment:state.shipment};
-  if(query.startsWith('query NativePreorder'))return {order:state.order};
+  if(query.startsWith('query NativePreorder'))return {order:state.order,shop:state.shop};
   writes.push({query,variables});
   if(state.writeError)throw Error(state.writeError);
+  if(query===RELEASE_PREORDER_HOLD)return {fulfillmentOrderReleaseHold:{
+   fulfillmentOrder:{id:routeId,fulfillmentHolds:state.remainingHolds??[]},userErrors:[]
+  }};
   const key=query===FULFILLMENT_CREATE?'fulfillmentCreate':'fulfillmentTrackingInfoUpdate';
   return {[key]:{fulfillment:{id:shipmentId},userErrors:[]}};
  };
@@ -80,6 +83,54 @@ test('fulfillment denies partial payment, unreceived items, exceptions and unsup
  state.route={...route,id:gid('FulfillmentOrder',2),orderId:gid('Order',2)};
  await assert.rejects(prepareFulfillment(orderId,routeId,api),/did not expose/);
  assert.equal(writes.length,0);
+});
+
+test('release checks a single unknown-delivery-date hold and sends only its exact ID',async()=>{
+ const hold={id:gid('FulfillmentHold'),reason:'UNKNOWN_DELIVERY_DATE',reasonNotes:null,heldByRequestingApp:false};
+ const otherHold={...hold,id:gid('FulfillmentHold',2),reason:'HIGH_RISK_OF_FRAUD'};
+ const heldRoute={...route,status:'ON_HOLD',fulfillmentHolds:[hold],supportedActions:[{action:'RELEASE_HOLD'}]};
+ const {api,writes,state}=fakeShop({route:heldRoute,remainingHolds:[otherHold]});
+ assert.equal(releasablePreorderHold(heldRoute),hold.id);
+ for(const disallowed of [
+  {...heldRoute,fulfillmentHolds:[hold,otherHold]},
+  {...heldRoute,fulfillmentHolds:[otherHold]},
+  {...heldRoute,fulfillmentHolds:[{...hold,reasonNotes:'Merchant instruction'}]},
+  {...heldRoute,fulfillmentHolds:[{...hold,heldByRequestingApp:true}]},
+  {...heldRoute,supportedActions:[]},
+  {...heldRoute,deliveryMethod:{methodType:'PICK_UP'}}
+ ]){
+  state.route=disallowed;
+  assert.equal(releasablePreorderHold(disallowed),'');
+  await assert.rejects(releasePreorderHold(orderId,routeId,hold.id,api),/hold changed/);
+ }
+ state.route=heldRoute;
+ await assert.rejects(releasePreorderHold(orderId,routeId,otherHold.id,api),/hold changed/);
+ state.order={...order,operations:receipt(1)};
+ await assert.rejects(releasePreorderHold(orderId,routeId,hold.id,api),/full receipt/);
+ state.order={...order,operations:receipt(2,[{status:'Open'}])};
+ await assert.rejects(releasePreorderHold(orderId,routeId,hold.id,api),/open preorder exceptions/);
+ state.order={...order,displayFinancialStatus:'PARTIALLY_PAID',netPaymentSet:money('50.00'),totalOutstandingSet:money('50.00')};
+ await assert.rejects(releasePreorderHold(orderId,routeId,hold.id,api),/full balance/);
+ assert.equal(writes.length,0);
+ state.order=order;
+ await releasePreorderHold(orderId,routeId,hold.id,api);
+ assert.deepEqual(writes,[{query:RELEASE_PREORDER_HOLD,variables:{id:routeId,holdIds:[hold.id]}}]);
+});
+
+test('test fulfillment and tracking require Shopify to identify the store as a development store',async()=>{
+ const {api,writes,state}=fakeShop({order:{...order,test:true,developmentStore:true}});
+ await assert.rejects(prepareFulfillment(orderId,routeId,api),/Review this preorder/);
+ state.shop={plan:{partnerDevelopment:false}};
+ await assert.rejects(prepareTracking(orderId,shipmentId,api),/Review this preorder/);
+ assert.equal(writes.length,0);
+
+ state.shop={plan:{partnerDevelopment:true}};
+ const preview=await prepareFulfillment(orderId,routeId,api);
+ assert.equal(preview.lines[0].available,true);
+ await createOrderFulfillment(orderId,routeId,{revision:preview.revision,lineIds:[itemId]},api);
+ const tracking=await prepareTracking(orderId,shipmentId,api);
+ await updateOrderTracking(orderId,shipmentId,{revision:tracking.revision,tracking:{number:'DEV-TEST'}},api);
+ assert.deepEqual(writes.map(write=>write.query),[FULFILLMENT_CREATE,FULFILLMENT_TRACKING_UPDATE]);
 });
 
 test('tracking protects ownership and prior package data, and identical retries do not resend updates',async()=>{
@@ -137,8 +188,11 @@ test('optional fulfillment authorization links only to the current Shopify shop 
   assert.equal(query,FULFILLMENT_ACCESS_QUERY);
   return {currentAppInstallation:installation,shop:{myshopifyDomain:'fixture-shop.myshopify.com'}};
  };
- assert.deepEqual(await fulfillmentAccess(api),{granted:false,href:'https://admin.shopify.com/store/fixture-shop/oauth/install?client_id='+client+'&optional_scopes='+scope});
+ const grant='https://admin.shopify.com/store/fixture-shop/oauth/install?client_id='+client+'&optional_scopes=';
+ assert.deepEqual(await fulfillmentAccess(api),{granted:false,href:grant+encodeURIComponent(scope+',read_locations')});
  installation.accessScopes=[{handle:scope}];
+ assert.deepEqual(await fulfillmentAccess(api),{granted:false,href:grant+'read_locations'});
+ installation.accessScopes.push({handle:'read_locations'});
  assert.deepEqual(await fulfillmentAccess(api),{granted:true,href:''});
  await assert.rejects(fulfillmentAccess(async()=>({
   currentAppInstallation:{...installation,accessScopes:[]},shop:{myshopifyDomain:'fixture-shop.myshopify.com.attacker.test'}

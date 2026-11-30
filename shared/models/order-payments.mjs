@@ -1,7 +1,7 @@
 import {t} from './i18n.mjs';
 import {admin,currencyDigits,toMinor} from './shopify.mjs';
 import {atomicWrite} from './storage.mjs';
-import {financials,getOrder,orderProof} from './store-v2.mjs';
+import {financials,getOrder,isDevelopmentTestOrder,orderProof} from './store-v2.mjs';
 import {cancellationInProgress,returnInProgress,editInProgress} from './order-action-locks.mjs';
 
 const KEY='preorder_payment_action_v1';
@@ -85,7 +85,8 @@ export function readOrderPayments(order,api=admin,now=Date.now()){
 
 async function loadPaymentActions(order,api,now,reservationId){
  const proof=orderProof(order);
- const funds=proof&&!proof.mixed&&!order.test&&!order.cancelledAt?financials(order):null;
+ const developmentTest=isDevelopmentTestOrder(order);
+ const funds=proof&&!proof.mixed&&(!order.test||developmentTest)&&!order.cancelledAt?financials(order,{allowDevelopmentTest:true}):null;
  const eligible=funds&&!funds.review;
  const refund=!!(eligible&&funds.verified&&order.displayFinancialStatus==='PAID'&&funds.outstanding<=0);
  const suffix=order.id.split('/').at(-1);
@@ -108,7 +109,7 @@ async function loadPaymentActions(order,api,now,reservationId){
  }
 
  const authorizations=transactions.filter(transaction=>transaction.kind==='AUTHORIZATION'&&transaction.status==='SUCCESS'&&
-  !transaction.test&&!transaction.manualPaymentGateway&&transaction.manuallyCapturable&&
+  (transaction.test===true)===developmentTest&&!transaction.manualPaymentGateway&&transaction.manuallyCapturable&&
   (!transaction.authorizationExpiresAt||Date.parse(transaction.authorizationExpiresAt)>now));
  const [authorization]=authorizations;
  if(state.capturable&&['AUTHORIZED','PARTIALLY_PAID'].includes(order.displayFinancialStatus)&&authorizations.length===1&&
@@ -127,7 +128,7 @@ async function loadPaymentActions(order,api,now,reservationId){
    const original=transactions.find(transaction=>transaction.id===suggestion.parentTransaction?.id);
    const allowed=amountIn(suggestion.maximumRefundableSet,currency),paid=amountIn(original?.amountSet,currency);
    if(suggestion.kind!=='SUGGESTED_REFUND'||!original||!['CAPTURE','SALE'].includes(original.kind)||original.status!=='SUCCESS'||
-    original.test||original.manualPaymentGateway||!suggestion.gateway||suggestion.gateway!==original.gateway||!(allowed>0&&paid>0))return null;
+    (original.test===true)!==developmentTest||original.manualPaymentGateway||!suggestion.gateway||suggestion.gateway!==original.gateway||!(allowed>0&&paid>0))return null;
    return {parentId:original.id,amount:Math.min(allowed,paid,orderMaximum),gateway:original.gateway,gatewayName:original.formattedGateway||original.gateway};
   });
   if(orderMaximum>0&&tenders.every(Boolean)&&new Set(tenders.map(tender=>tender.parentId)).size===tenders.length){

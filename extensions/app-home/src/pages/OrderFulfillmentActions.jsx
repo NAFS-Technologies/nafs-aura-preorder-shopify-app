@@ -2,10 +2,11 @@ import {t} from '../ui/i18n.mjs';
 import {useState} from 'preact/hooks';
 import {
  createOrderFulfillment,fulfillmentAccess,fulfillmentBlocker,listFulfillmentRoutes,prepareFulfillment,prepareTracking,
- routeBlocker,TRACKING_LIMIT,updateOrderTracking
+ releasablePreorderHold,releasePreorderHold,routeBlocker,TRACKING_LIMIT,updateOrderTracking
 } from '../../../../shared/models/order-fulfillment.mjs';
 import {Button,Check,ErrorBanner,Field,Loading,Select,toast,useReadList,useTask} from '../ui/Native.jsx';
 import {shortId} from '../ui/presentation.mjs';
+import {ConfirmDialog} from './StoreCatalog.jsx';
 
 const blankPackage={number:'',url:''};
 const fields={company:'',packages:[blankPackage]};
@@ -122,11 +123,13 @@ export function OrderFulfillmentActions({order,reload,busy}){
    {!routes.error&&routes.data?<>
     {routes.data.routes.map(route=>{
      const reason=routeBlocker(route),label=route.assignedLocation?.name||'Shipping location';
+     const holdId=releasablePreorderHold(route);
      return <s-stack key={route.id} direction="inline" justifyContent="space-between" alignItems="center" gap="small">
       <s-stack gap="small-200">
        <s-text type="strong">{label}</s-text>{reason?<s-text color="subdued">{reason}</s-text>:null}
       </s-stack>
-      {reason?<s-link href={original}>Open fulfillment in Shopify</s-link>:
+      {holdId?<Button disabled={disabled||routes.loading} onClick={()=>setTarget({kind:'release',id:route.id,holdId})}>Release preorder hold</Button>:
+       reason?<s-link href={original}>Open fulfillment in Shopify</s-link>:
        <Button disabled={disabled||routes.loading} accessibilityLabel={'Fulfill items from '+label}
         onClick={()=>setTarget({kind:'fulfill',id:route.id})}>Fulfill items</Button>}
      </s-stack>;
@@ -139,6 +142,10 @@ export function OrderFulfillmentActions({order,reload,busy}){
    </s-stack>:null}
   </>}
   <s-link href={original}>Buy shipping label in Shopify</s-link>
-  {target?<ShipmentEditor key={target.id} orderId={order.id} target={target} original={original} onClose={()=>setTarget(null)} onSaved={refresh}/>:null}
+  {target?.kind==='release'?<ConfirmDialog title="Release preorder hold" confirmLabel="Release hold"
+   description="Release the unknown-delivery-date hold for this shipment. Fulfillment is a separate step."
+   onClose={()=>setTarget(null)} onConfirm={async()=>{
+    await releasePreorderHold(order.id,target.id,target.holdId);setTarget(null);toast('Preorder hold released');refresh();
+   }}/>:target?<ShipmentEditor key={target.id} orderId={order.id} target={target} original={original} onClose={()=>setTarget(null)} onSaved={refresh}/>:null}
  </s-stack>;
 }

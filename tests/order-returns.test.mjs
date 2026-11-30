@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ORDER_TAG,PRODUCT_TAG} from '../shared/models/store-v2.mjs';
 import {
- RETURNABLE_LINES,RETURNS_LIST,RETURN_DEF,RETURN_DETAIL,RETURN_LOCATIONS,RETURN_QUOTE,changeOrderReturn,createOrderReturn,
+ RETURNABLE_LINES,RETURNS_LIST,RETURN_DEF,RETURN_DETAIL,RETURN_LOCATIONS,RETURN_QUOTE,RETURN_REASON_PAGE,changeOrderReturn,createOrderReturn,
  listOrderReturns,prepareReturnCreation,processOrderReturn,quoteOrderReturn,readOrderReturn
 } from '../shared/models/order-returns.mjs';
 
@@ -36,7 +36,7 @@ function fixture(initial={}){
  const writes=[];
  let revision=0;
  const api=async(query,variables)=>{
-  if(query.startsWith('query NativePreorder'))return {order:state.order};
+  if(query.startsWith('query NativePreorder'))return {order:state.order,shop:{plan:{partnerDevelopment:state.developmentStore}}};
   if(query===RETURNS_LIST)return {order:{id:orderId,totalReceivedSet:bag(100),returns:state.returns,closedAt:state.closedAt},
    currentAppInstallation:{id:gid('AppInstallation'),state:state.lock,cancellation:state.cancellation,itemEdit:state.itemEdit}};
   if(query===RETURNABLE_LINES)return {returnableFulfillments:connection([
@@ -140,4 +140,45 @@ test('returns are locked by an overlapping cancellation or item edit',async()=>{
  assert.equal((await listOrderReturns(orderId,api)).locked,true);
  state.cancellation={value:'{"status":"ready"}'};state.itemEdit={value:'{"pending":true}'};
  assert.equal((await listOrderReturns(orderId,api)).locked,true);
+});
+
+test('development-store returns require Shopify test transactions for original-payment refunds',async()=>{
+ const {api,state}=fixture({order:{...paid,test:true}});
+ await assert.rejects(prepareReturnCreation(orderId,api),/fully paid/);
+ state.developmentStore=true;
+ assert.equal((await prepareReturnCreation(orderId,api)).items.length,1);
+ const preview=await readOrderReturn(orderId,returnId,api);
+ await assert.rejects(quoteOrderReturn(orderId,returnId,processInput(preview),api),/payment allocation/);
+ state.quote=[{...suggested(30),parentTransaction:{...suggested(30).parentTransaction,test:true}}];
+ assert.equal((await quoteOrderReturn(orderId,returnId,processInput(preview),api)).total,3000);
+});
+
+test('return creation reads active reason definitions beyond the first page',async()=>{
+ const {api}=fixture();
+ const second={id:gid('ReturnReasonDefinition',3),name:'Arrived late',deleted:false};
+ const calls=[];
+ const paged=async(query,variables)=>{
+  if(query===RETURN_REASON_PAGE){
+   calls.push(variables.after);
+   return {returnReasonDefinitions:connection([second])};
+  }
+  const result=await api(query,variables);
+  if(query===RETURNABLE_LINES)result.returnReasonDefinitions.pageInfo={hasNextPage:true,endCursor:'reasons-2'};
+  return result;
+ };
+ const preview=await prepareReturnCreation(orderId,paged);
+ assert.deepEqual(calls,['reasons-2']);
+ assert.deepEqual(preview.reasons.map(item=>item.id),[reason,second.id]);
+});
+
+test('return creation reports that Shopify will reopen an archived order',async()=>{
+ const {api,state,writes}=fixture({closedAt:'2026-11-29T01:00:00Z'});
+ const preview=await prepareReturnCreation(orderId,api);
+ assert.equal(preview.reopensOrder,true);
+ state.closedAt=null;
+ await assert.rejects(createOrderReturn(orderId,createInput(preview),api),/details changed/);
+ assert.equal(writes.length,0);
+ state.closedAt='2026-11-29T01:00:00Z';
+ await createOrderReturn(orderId,createInput(preview),api);
+ assert.equal(writes[0].key,'returnCreate');
 });

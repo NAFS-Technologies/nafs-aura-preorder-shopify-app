@@ -2,7 +2,7 @@ import './helpers/aura-locale.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {executeOrderPayment,readOrderPayments,refundAllocation} from '../shared/models/order-payments.mjs';
-import {ORDER_TAG,PRODUCT_TAG} from '../shared/models/store-v2.mjs';
+import {getOrder,ORDER_TAG,PRODUCT_TAG} from '../shared/models/store-v2.mjs';
 
 const id='gid://shopify/Order/18';
 const authId='gid://shopify/OrderTransaction/1';
@@ -199,6 +199,18 @@ test('test, cancelled, mixed and payment-review orders have no actions',async()=
   const {order,api}=fixture(patch);
   assert.deepEqual((await readOrderPayments(order,api)).actions,{});
  }
+});
+
+test('Shopify test authorizations are available only on a verified development store',async()=>{
+ const patch={test:true,displayFinancialStatus:'AUTHORIZED',netPaymentSet:bag(0),totalOutstandingSet:bag(100)};
+ const state={capturable:true,totalOutstandingSet:bag(100),totalCapturableSet:bag(50),transactions:[{...authorization,test:true}]};
+ const {order,api}=fixture(patch,state);
+ const forStore=async partnerDevelopment=>getOrder(id,async()=>({order,shop:{plan:{partnerDevelopment}}}));
+ assert.deepEqual((await readOrderPayments(await forStore(false),api)).actions,{});
+ const development=await forStore(true);
+ assert.equal((await readOrderPayments(development,api)).actions.capture.amount,5000);
+ const productionAuthorization=fixture(patch,{...state,transactions:[authorization]});
+ assert.deepEqual((await readOrderPayments(development,productionAuthorization.api)).actions,{});
 });
 
 test('payment actions require exact transaction evidence and reject pending item edits',async()=>{

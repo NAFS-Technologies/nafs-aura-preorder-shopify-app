@@ -3,6 +3,7 @@ import {
  DECLINE_REASONS,changeOrderReturn,createOrderReturn,listOrderReturns,prepareReturnCreation,processOrderReturn,
  quoteOrderReturn,readOrderReturn,returnLocations
 } from '../../../../shared/models/order-returns.mjs';
+import {orderActionAccess} from '../../../../shared/models/order-fulfillment.mjs';
 import {format} from '../../../../shared/models/shopify.mjs';
 import {Area,Button,Check,ErrorBanner,Loading,LocalTable,Select,toast,useReadList,useTask} from '../ui/Native.jsx';
 import {formatDate,shortId} from '../ui/presentation.mjs';
@@ -57,6 +58,7 @@ function CreateReturn({orderId,onBack,onSaved,disabled,original}){
    <ErrorBanner error={task.error}/>
    {confirming?<>
     <s-text>This creates an approved return in Shopify. Receive items and issue any refund in a separate step.</s-text>
+    {data.reopensOrder?<s-text>Shopify will reopen this archived order when you create the return.</s-text>:null}
     <s-unordered-list>{lines.map(line=><s-list-item key={line.id}>{titleFor(data.items.find(item=>item.id===line.id))} × {line.quantity}</s-list-item>)}</s-unordered-list>
     <Buttons label="Create return" confirm={create} onBack={()=>setConfirming(false)} task={task} disabled={disabled}/>
    </>:<>
@@ -102,7 +104,9 @@ function ProcessReturn({orderId,returnId,detail,onBack,onSaved,disabled}){
  const task=useTask(),[quantities,setQuantities]=useState({}),[disposition,setDisposition]=useState('NOT_RESTOCKED');
  const [location,setLocation]=useState(''),[refund,setRefund]=useState(false),[notify,setNotify]=useState(false),[quote,setQuote]=useState(null);
  const restock=disposition==='RESTOCKED';
- const locations=useReadList(()=>restock?returnLocations():Promise.resolve(null),restock?'return-locations':'return-no-location');
+ const access=useReadList(()=>restock?orderActionAccess('read_locations'):Promise.resolve(null),'return-location-access:'+restock);
+ const canReadLocations=restock&&access.data?.granted&&!access.error;
+ const locations=useReadList(()=>canReadLocations?returnLocations():Promise.resolve(null),'return-locations:'+!!canReadLocations);
  const items=detail.items.filter(item=>item.processable>0).map(item=>({...item,quantity:item.processable}));
  const lines=itemsSelected(quantities);
  const review=()=>task.run(async()=>{
@@ -126,15 +130,19 @@ function ProcessReturn({orderId,returnId,detail,onBack,onSaved,disabled}){
    </>:<>
     <Quantities items={items} quantities={quantities} change={setQuantities} disabled={disabled||task.busy}/>
     <Select label="Received stock" value={disposition} onChange={setDisposition} options={stockChoices} disabled={task.busy}/>
-    {restock?<>
+    {restock&&canReadLocations?<>
      {locations.error?<s-stack gap="small"><ErrorBanner error={locations.error}/><Button onClick={locations.reload}>Retry locations</Button></s-stack>:null}
      <Select label="Restock location" value={location} onChange={setLocation} disabled={locations.loading||task.busy}
       options={[option('','Select location'),...(locations.data||[]).map(item=>option(item.id,item.name))]}/>
-    </>:null}
+    </>:restock?<s-stack gap="small">
+     <ErrorBanner error={access.error}/>
+     {access.data?.href?<s-link href={access.data.href} target="_blank">Authorize location access in Shopify</s-link>:null}
+     <Button busy={access.loading} onClick={access.reload}>Check location access</Button>
+    </s-stack>:null}
     <Check label="Refund these items to the original payment methods" checked={refund} onChange={setRefund} disabled={task.busy}/>
     <Check label="Notify customer" checked={notify} onChange={setNotify} disabled={task.busy}/>
     <Buttons label="Review receipt" confirm={review} onBack={onBack} task={task}
-     disabled={disabled||!lines.length||restock&&!location}/>
+     disabled={disabled||!lines.length||restock&&(!canReadLocations||!location)}/>
    </>}
   </s-stack>
  </s-section>;

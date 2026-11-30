@@ -277,7 +277,8 @@ function OrderDetail({id}){
     <Status value={status}/><Status value={financialLabel(order)}/><Status value={humanStatus(order.displayFulfillmentStatus)}/>
     <s-text color="subdued">{formatDate(order.createdAt)}</s-text>
    </s-stack>
-   {financials.review?<s-banner tone="warning">Review payment or order classification before processing this preorder.</s-banner>:null}
+   {v.isDevelopmentTestOrder(order)?<s-banner tone="info">Development test order</s-banner>:
+    financials.review?<s-banner tone="warning">Review payment or order classification before processing this preorder.</s-banner>:null}
    {openPanel==='cancellation'?<s-section heading="Cancel preorder">
     <OrderCancellation order={order} reload={res.reload} disabled={actionsDisabled}/>
    </s-section>:null}

@@ -3,7 +3,7 @@
 import {admin,csvCell} from './shopify.mjs';
 import {atomicWrite} from './storage.mjs';
 import {collectReport,reportWindow} from './native-report.mjs';
-import {getOrder,listOrders,financials,orderStatus,orderProof,planRate} from './store-v2.mjs';
+import {getOrder,listOrders,financials,isDevelopmentTestOrder,orderStatus,orderProof,planRate} from './store-v2.mjs';
 export const ISSUE_TYPES=['Supplier cancellation','Damage','Shortage','Variant change','Delivery delay','Payment review','Other'];
 export const ORDER_VIEWS=['All','Pending','Request confirmed','Confirmed','Arrived','Delivered','Cancelled','Needs review','Open issues'];
 export function operationsState(order){
@@ -11,9 +11,10 @@ export function operationsState(order){
  if(value!==null&&(value.version!==1||!Array.isArray(value.receipts)||!Array.isArray(value.issues)||!Array.isArray(value.events)))throw Error('Invalid preorder operations record.');
  return value||{version:1,receipts:[],issues:[],events:[],snapshot:null};
 }
-export function eligibleForReceiving(order){
- const f=financials(order),status=orderStatus(order);
- return !order.cancelledAt&&!order.test&&!f.review&&f.verified&&['Request confirmed','Confirmed','Arrived'].includes(status);
+export function eligibleForReceiving(order,{allowDevelopmentTest=false}={}){
+ if(order.test&&!(allowDevelopmentTest&&isDevelopmentTestOrder(order)))return false;
+ const f=financials(order,{allowDevelopmentTest});
+ return !order.cancelledAt&&!f.review&&f.verified&&orderStatus(order)!=='Delivered';
 }
 export function lineSnapshot(order,at){
  const proof=orderProof(order);
@@ -33,12 +34,13 @@ export function receivingLines(order){
  });
 }
 export function applyOperation(order,operation,at=new Date().toISOString()){
- if(order.test||order.cancelledAt)throw Error('Test and cancelled orders cannot be changed here.');
+ const {kind}=operation;
+ if(order.cancelledAt||order.test&&(kind!=='receive'||!isDevelopmentTestOrder(order)))throw Error('Test and cancelled orders cannot be changed here.');
  const previous=operationsState(order),next={...previous,receipts:[...previous.receipts],issues:[...previous.issues],events:[...previous.events]};
- const note=clean(operation.note),kind=operation.kind;
+ const note=clean(operation.note);
  let event;
  if(kind==='receive'){
-  if(!eligibleForReceiving(order))throw Error('Only payment-verified, eligible preorders can be received.');
+  if(!eligibleForReceiving(order,{allowDevelopmentTest:true}))throw Error('Only payment-verified, eligible preorders can be received.');
   const target=receivingLines(order).find(x=>x.line.id===operation.lineId);
   if(!target)throw Error('Order line not found.');
   const amount=quantity(operation.quantity);

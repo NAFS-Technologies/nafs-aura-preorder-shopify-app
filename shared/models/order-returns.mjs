@@ -1,6 +1,6 @@
 import {admin,toMinor} from './shopify.mjs';
 import {atomicWrite,privateWrite} from './storage.mjs';
-import {financials,getOrder,orderProof} from './store-v2.mjs';
+import {financials,getOrder,isDevelopmentTestOrder,orderProof} from './store-v2.mjs';
 import {paymentInProgress,cancellationInProgress,editInProgress} from './order-action-locks.mjs';
 
 const page='pageInfo{hasNextPage}';
@@ -8,13 +8,15 @@ const money='shopMoney{amount currencyCode}';
 const bothMoney=money+' presentmentMoney{amount currencyCode}';
 const summary='id name status createdAt totalQuantity';
 const nativeLine='fulfillmentLineItem{id lineItem{id title variantTitle}}';
+const reasonFields='nodes{id name deleted} pageInfo{hasNextPage endCursor}';
 const result='return{id status} userErrors{message}';
 const lock='currentAppInstallation{id state:metafield(namespace:"aura_preorders",key:$key){value compareDigest} cancellation:metafield(namespace:"aura_preorders",key:$cancelKey){value} itemEdit:metafield(namespace:"aura_preorders",key:$editKey){value}}';
 export const RETURNS_LIST='query AuraReturns($id:ID!,$key:String!,$cancelKey:String!,$editKey:String!){order(id:$id){id closedAt totalReceivedSet{'+money+'} paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value} returns(first:50){nodes{'+summary+'} '+page+'}} '+lock+'}';
-export const RETURNABLE_LINES='query AuraReturnableLines($id:ID!){returnableFulfillments(orderId:$id,first:6){nodes{returnableFulfillmentLineItems(first:25){nodes{quantity '+nativeLine+'} '+page+'}} '+page+'} returnReasonDefinitions(first:100){nodes{id name deleted} '+page+'}}';
+export const RETURNABLE_LINES='query AuraReturnableLines($id:ID!){returnableFulfillments(orderId:$id,first:6){nodes{returnableFulfillmentLineItems(first:25){nodes{quantity '+nativeLine+'} '+page+'}} '+page+'} returnReasonDefinitions(first:250,query:"deleted:false"){'+reasonFields+'}}';
+export const RETURN_REASON_PAGE='query AuraReturnReasonPage($after:String!){returnReasonDefinitions(first:250,query:"deleted:false",after:$after){'+reasonFields+'}}';
 export const RETURN_DETAIL='query AuraReturn($id:ID!){return(id:$id){'+summary+' order{id totalReceivedSet{'+money+'}} exchangeLineItems(first:1){nodes{id}} refunds(first:1){nodes{id}} returnLineItems(first:25){nodes{...on ReturnLineItem{id quantity processableQuantity processedQuantity refundedQuantity returnReasonNote returnReasonDefinition{name} '+nativeLine+'}} '+page+'} reverseFulfillmentOrders(first:4){nodes{id status thirdPartyConfirmation{__typename} lineItems(first:25){nodes{id totalQuantity dispositions{quantity type} fulfillmentLineItem{id}} '+page+'} reverseDeliveries(first:5){nodes{id deliverable{...on ReverseDeliveryShippingDeliverable{tracking{number carrierName url} label{publicFileUrl}}}} '+page+'}} '+page+'}}}';
 export const RETURN_LOCATIONS='query AuraReturnLocations{locations(first:50,includeInactive:false,includeLegacy:false){nodes{id name isActive} '+page+'}}';
-export const RETURN_QUOTE='query AuraReturnQuote($id:ID!,$items:[SuggestedOutcomeReturnLineItemInput!]!){return(id:$id){id status suggestedFinancialOutcome(returnLineItems:$items,exchangeLineItems:[],refundMethodAllocation:ORIGINAL_PAYMENT_METHODS){maximumRefundable{'+bothMoney+'} financialTransfer{...on RefundReturnOutcome{suggestedTransactions{kind amountSet{'+bothMoney+'} parentTransaction{id status kind}}}}}}}';
+export const RETURN_QUOTE='query AuraReturnQuote($id:ID!,$items:[SuggestedOutcomeReturnLineItemInput!]!){return(id:$id){id status suggestedFinancialOutcome(returnLineItems:$items,exchangeLineItems:[],refundMethodAllocation:ORIGINAL_PAYMENT_METHODS){maximumRefundable{'+bothMoney+'} financialTransfer{...on RefundReturnOutcome{suggestedTransactions{kind amountSet{'+bothMoney+'} parentTransaction{id status kind test}}}}}}}';
 export const RETURN_DEF={
  create:['returnCreate','mutation AuraReturnCreate($input:ReturnInput!){returnCreate(returnInput:$input){'+result+'}}'],
  approve:['returnApproveRequest','mutation AuraReturnApprove($input:ReturnApproveRequestInput!){returnApproveRequest(input:$input){'+result+'}}'],
@@ -48,7 +50,7 @@ const amount=(bag,currency)=>bag?.currencyCode===currency?toMinor(bag.amount,cur
 function assertPaid(order,gross){
  const f=financials(order),proof=orderProof(order);
  const paid=amount(gross?.shopMoney,f.currency);
- if(!proof||order.test||order.cancelledAt||f.mixed||!order.paymentTerms?.id||f.outstanding!==0||
+ if(!proof||(order.test&&!isDevelopmentTestOrder(order))||order.cancelledAt||f.mixed||!order.paymentTerms?.id||f.outstanding!==0||
   !['PAID','PARTIALLY_REFUNDED','REFUNDED'].includes(order.displayFinancialStatus)||!(paid>0&&paid>=f.total)){
   throw Error('Returns in Aura require a fully paid, dedicated preorder. Check this order in Shopify.');
  }
@@ -103,14 +105,22 @@ export async function prepareReturnCreation(orderId,api=admin){
   getOrder(orderId,api),readList(orderId,api),api(RETURNABLE_LINES,{id:orderId})
  ]);
  const proof=assertPaid(record,state.order.totalReceivedSet);
- if(state.order.closedAt)throw Error('Shopify reopens archived orders when a return is created. Open the order in Shopify to proceed.');
  const allowed=new Set(proof.lines.map(line=>line.id));
  const items=nodes(returnableFulfillments,'Returnable shipments').flatMap(row=>nodes(row.returnableFulfillmentLineItems,'Returnable items'))
   .filter(row=>row.quantity>0&&allowed.has(row.fulfillmentLineItem.lineItem.id))
   .map(({quantity,fulfillmentLineItem:{id,lineItem}})=>({id,quantity,title:lineItem.title,variant:lineItem.variantTitle}));
- const reasons=nodes(returnReasonDefinitions,'Return reasons').filter(reason=>!reason.deleted);
+ const reasons=[],seen=new Set();
+ let current=returnReasonDefinitions;
+ while(current?.pageInfo?.hasNextPage===true){
+  const after=current.pageInfo.endCursor;
+  if(!after||seen.has(after))throw Error('Shopify could not load the return reasons.');
+  seen.add(after);
+  reasons.push(...current.nodes.filter(reason=>!reason.deleted));
+  ({returnReasonDefinitions:current}=await api(RETURN_REASON_PAGE,{after}));
+ }
+ reasons.push(...nodes(current,'Return reasons').filter(reason=>!reason.deleted));
  const revision=JSON.stringify([record.updatedAt,state.order.closedAt,items.map(({id,quantity})=>[id,quantity])]);
- return {items,reasons,revision};
+ return {items,reasons,revision,reopensOrder:!!state.order.closedAt};
 }
 function lineSelections(items,input){
  const byId=new Map(items.map(item=>[item.id,item]));
@@ -190,7 +200,7 @@ export async function returnLocations(api=admin){
  const {locations}=await api(RETURN_LOCATIONS);
  return nodes(locations,'Inventory locations').filter(location=>location.isActive);
 }
-async function quotedRefund(returnId,items,currency,api){
+async function quotedRefund(returnId,items,currency,developmentTest,api){
  const {return:result}=await api(RETURN_QUOTE,{id:returnId,items});
  const quote=result?.suggestedFinancialOutcome;
  const suggested=quote?.financialTransfer?.suggestedTransactions??[];
@@ -203,7 +213,8 @@ async function quotedRefund(returnId,items,currency,api){
   if(!Number.isSafeInteger(value)||value<0)throw Error('Review this return’s currency and refund quote in Shopify.');
   if(value===0)continue;
   if(row.kind!=='SUGGESTED_REFUND'||parent?.status!=='SUCCESS'||!['SALE','CAPTURE'].includes(parent.kind)||
-   !gid(parent.id,'OrderTransaction')||parents.has(parent.id)||amount(row.amountSet.shopMoney,currency)!==value)throw Error('This return uses a payment allocation that needs review in Shopify.');
+   (parent.test===true)!==developmentTest||!gid(parent.id,'OrderTransaction')||parents.has(parent.id)||
+   amount(row.amountSet.shopMoney,currency)!==value)throw Error('This return uses a payment allocation that needs review in Shopify.');
   parents.add(parent.id);
   transactions.push({parentId:parent.id,transactionAmount:{amount:native.amount,currencyCode:currency}});
   total+=value;
@@ -227,7 +238,7 @@ async function preparedProcess(orderId,returnId,input,api){
   const disposition={reverseFulfillmentOrderLineItemId:line.id,quantity,dispositionType:input.disposition};
   return {id:item.id,quantity,dispositions:[restock?{...disposition,locationId:input.location}:disposition]};
  });
- const refund=input.refund===true?await quotedRefund(returnId,returnLineItems.map(({id,quantity})=>({id,quantity})),financials(preview.record).currency,api):null;
+ const refund=input.refund===true?await quotedRefund(returnId,returnLineItems.map(({id,quantity})=>({id,quantity})),financials(preview.record).currency,isDevelopmentTestOrder(preview.record),api):null;
  return {returnLineItems,refund};
 }
 export async function quoteOrderReturn(orderId,returnId,input,api=admin){

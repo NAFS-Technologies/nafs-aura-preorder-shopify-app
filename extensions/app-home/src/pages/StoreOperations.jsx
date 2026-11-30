@@ -259,7 +259,7 @@ export function ProcurementV2(){
  </s-page>;
 }
 export function OrderOperations({order,reload,busy}){
- const state=operationsState(order),canReceive=eligibleForReceiving(order),[modal,setModal]=useState(null),[note,setNote]=useState(''),[amount,setAmount]=useState(''),[type,setType]=useState(ISSUE_TYPES[0]);
+ const state=operationsState(order),canReceive=eligibleForReceiving(order,{allowDevelopmentTest:true}),[modal,setModal]=useState(null),[note,setNote]=useState(''),[amount,setAmount]=useState(''),[type,setType]=useState(ISSUE_TYPES[0]);
  const editable=!order.test&&!order.cancelledAt,proof=v.orderProof(order),lines=proof&&!proof.mixed?receivingLines(order):[];
  const open=(kind,detail)=>{setNote('');setType(ISSUE_TYPES[0]);setAmount(detail?.received===undefined?'':String(detail.received));setModal({kind,detail,digest:order.operations?.compareDigest??null,id:'issue-'+Date.now()+'-'+Math.random().toString(36).slice(2,10)});};
  const save=async()=>{let input={kind:modal.kind,note};if(modal.kind==='receive')input={...input,lineId:modal.detail.line.id,quantity:amount};if(modal.kind==='issue')input={...input,id:modal.id,type};if(modal.kind==='resolve')input={...input,id:modal.detail.id};

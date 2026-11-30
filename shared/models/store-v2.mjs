@@ -209,7 +209,8 @@ export function orderProof(o){
  if(!preorders.length)return null;
  return {lines:preorders,mixed:preorders.length!==lines.length};
 }
-export function financials(o){
+export function isDevelopmentTestOrder(order){return order?.test===true&&order.developmentStore===true;}
+export function financials(o,{allowDevelopmentTest=false}={}){
  const proof=o.lineItems?orderProof(o):null;
  if(!o.tags?.includes(ORDER_TAG)||o.lineItems&&!proof)throw Error('Order is not a native preorder checkout.');
  const original=minor(o.totalPriceSet),total=minor(o.currentTotalPriceSet),received=minor(o.netPaymentSet),outstanding=minor(o.totalOutstandingSet),currency=o.totalPriceSet.shopMoney.currencyCode;
@@ -217,8 +218,9 @@ export function financials(o){
  const required=proof?proof.lines.reduce((n,l)=>n+Math.round(minor(l.discountedTotalSet)*(l.currentQuantity??l.quantity??1)/(l.quantity||1)*planRate(l)/100),0):null;
  // Shopify's financial status confirms the checkout result. The line estimate is not
  // a replacement for Shopify's tax, shipping or native payment schedules.
- const verified=!!o.paymentTerms?.id&&!mixed&&!o.test&&!o.cancelledAt&&received>0&&(required===null||received>=required)&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
- return {currency,original,total,received,outstanding,required,verified,mixed,review:mixed||o.test||!o.paymentTerms?.id||received>original||received<0||(['Confirmed','Arrived','Delivered'].includes(orderConfig(o).stage)&&!verified)};
+ const blockedTest=o.test&&!(allowDevelopmentTest&&isDevelopmentTestOrder(o));
+ const verified=!!o.paymentTerms?.id&&!mixed&&!blockedTest&&!o.cancelledAt&&received>0&&(required===null||received>=required)&&['PARTIALLY_PAID','PAID'].includes(o.displayFinancialStatus);
+ return {currency,original,total,received,outstanding,required,verified,mixed,review:mixed||blockedTest||!o.paymentTerms?.id||received>original||received<0||(['Confirmed','Arrived','Delivered'].includes(orderConfig(o).stage)&&!verified)};
 }
 export function orderStatus(o){
  if(o.cancelledAt)return 'Cancelled';const c=orderConfig(o),f=financials(o);
@@ -239,9 +241,9 @@ const orderDisplayFields=[
 ].join(' ');
 export async function getOrder(id,api=admin,{display=false,editing=false}={}){
  gid(id,'Order');
- const {order}=await api('query NativePreorder($id:ID!){order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value}':'')+'}}',{id});
+ const {order,shop}=await api('query NativePreorder($id:ID!){shop{plan{partnerDevelopment}} order(id:$id){'+detailOrderFields+(display?' '+orderDisplayFields:'')+(editing?' closedAt merchantEditable merchantEditableErrors presentmentCurrencyCode paymentAction:metafield(namespace:"$app",key:"preorder_payment_action_v1"){value}':'')+'}}',{id});
  if(!orderProof(order))throw Error('Preorder order is missing or its classification requires review.');
- return order;
+ return order.test?{...order,developmentStore:shop?.plan?.partnerDevelopment===true}:order;
 }
 export const isWorkflowTag=tag=>/^aura-preorder(?:[-_]|$)/i.test(tag);
 export async function updateOrderNote(id,note,expected,api=admin){

@@ -1,38 +1,41 @@
 import {t} from './i18n.mjs';
 import {admin,mutation} from './shopify.mjs';
-import {financials,getOrder} from './store-v2.mjs';
+import {financials,getOrder,isDevelopmentTestOrder} from './store-v2.mjs';
 import {hasOpenIssues,receivingLines} from './operations.mjs';
 
 const routeOwner='location{id isFulfillmentService}';
-const routeFields='id orderId status requestStatus updatedAt supportedActions{action} assignedLocation{name '+routeOwner+'} deliveryMethod{methodType}';
-const fulfillmentScope='write_merchant_managed_fulfillment_orders';
+const routeFields='id orderId status requestStatus updatedAt supportedActions{action} assignedLocation{name '+routeOwner+'} deliveryMethod{methodType} fulfillmentHolds{id reason reasonNotes heldByRequestingApp}';
+const fulfillmentScopes=['write_merchant_managed_fulfillment_orders','read_locations'];
 export const FULFILLMENT_ACCESS_QUERY='query PreorderFulfillmentAccess{currentAppInstallation{app{apiKey} accessScopes{handle}} shop{myshopifyDomain}}';
 export const FULFILLMENT_ROUTES_QUERY='query PreorderFulfillmentRoutes($id:ID!){order(id:$id){id fulfillmentOrders(first:50){nodes{'+routeFields+'} pageInfo{hasNextPage}}}}';
 export const FULFILLMENT_ROUTE_QUERY='query PreorderFulfillmentRoute($id:ID!){fulfillmentOrder(id:$id){'+routeFields+' lineItems(first:100){nodes{id remainingQuantity requiresShipping lineItem{id}} pageInfo{hasNextPage}}}}';
 export const FULFILLMENT_TRACKING_QUERY='query PreorderTracking($id:ID!){fulfillment(id:$id){id status updatedAt requiresShipping order{id} trackingInfo{company number url} fulfillmentOrders(first:25){nodes{id requestStatus assignedLocation{'+routeOwner+'} deliveryMethod{methodType}} pageInfo{hasNextPage}}}}';
 export const FULFILLMENT_CREATE='mutation CreatePreorderFulfillment($fulfillment:FulfillmentInput!){fulfillmentCreate(fulfillment:$fulfillment){fulfillment{id} userErrors{field message}}}';
+export const RELEASE_PREORDER_HOLD='mutation ReleasePreorderHold($id:ID!,$holdIds:[ID!]!){fulfillmentOrderReleaseHold(id:$id,holdIds:$holdIds){fulfillmentOrder{id fulfillmentHolds{id}} userErrors{field message}}}';
 export const FULFILLMENT_TRACKING_UPDATE='mutation UpdatePreorderTracking($id:ID!,$trackingInfoInput:FulfillmentTrackingInput!,$notifyCustomer:Boolean!){fulfillmentTrackingInfoUpdate(fulfillmentId:$id,trackingInfoInput:$trackingInfoInput,notifyCustomer:$notifyCustomer){fulfillment{id} userErrors{field message}}}';
 const validId=(value,type)=>new RegExp('^gid://shopify/'+type+'/[0-9]+$').test(value||'');
 export const TRACKING_LIMIT=250;
 const merchantRoute=route=>route.assignedLocation?.location?.isFulfillmentService===false&&route.requestStatus==='UNSUBMITTED';
 
 export async function fulfillmentAccess(api=admin){
- return orderActionAccess(fulfillmentScope,api);
+ return orderActionAccess(fulfillmentScopes,api);
 }
 export async function orderActionAccess(scope,api=admin){
  const {currentAppInstallation:installation,shop}=await api(FULFILLMENT_ACCESS_QUERY);
  if(!Array.isArray(installation?.accessScopes))throw Error(t('orderMessages.fulfillment.access'));
- if(installation.accessScopes.some(item=>item.handle===scope))return {granted:true,href:''};
+ const granted=new Set(installation.accessScopes.map(item=>item.handle));
+ const missing=[scope].flat().filter(item=>!granted.has(item));
+ if(!missing.length)return {granted:true,href:''};
  const handle=/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.myshopify\.com$/i.exec(shop?.myshopifyDomain||'')?.[1];
  const client=installation.app?.apiKey;
  if(!handle||!client||!(/^[a-z0-9_-]+$/i).test(client))throw Error(t('orderMessages.fulfillment.authorization'));
- const href='https://admin.shopify.com/store/'+encodeURIComponent(handle)+'/oauth/install?client_id='+encodeURIComponent(client)+'&optional_scopes='+encodeURIComponent(scope);
+ const href='https://admin.shopify.com/store/'+encodeURIComponent(handle)+'/oauth/install?client_id='+encodeURIComponent(client)+'&optional_scopes='+encodeURIComponent(missing.join(','));
  return {granted:false,href};
 }
 
 export function fulfillmentBlocker(order){
- const proof=financials(order);
- if(order.test||order.cancelledAt||proof.mixed||proof.review)return 'Review this preorder before managing fulfillment.';
+ const proof=financials(order,{allowDevelopmentTest:true});
+ if(order.test&&!isDevelopmentTestOrder(order)||order.cancelledAt||proof.mixed||proof.review)return 'Review this preorder before managing fulfillment.';
  if(!proof.verified||proof.outstanding!==0||order.displayFinancialStatus!=='PAID')return 'Collect the full balance before shipping this preorder.';
  if(hasOpenIssues(order))return 'Resolve open preorder exceptions before shipping.';
  return '';
@@ -45,6 +48,14 @@ export function routeBlocker(route){
  if(!['OPEN','IN_PROGRESS'].includes(route.status)||!route.supportedActions.some(item=>item.action==='CREATE_FULFILLMENT'))return 'Shopify has not enabled fulfillment for this shipment';
  return '';
 }
+export function releasablePreorderHold(route){
+ const holds=route.fulfillmentHolds;
+ if(route.status!=='ON_HOLD'||!merchantRoute(route)||route.deliveryMethod?.methodType!=='SHIPPING'||
+  !route.supportedActions.some(item=>item.action==='RELEASE_HOLD')||holds?.length!==1)return '';
+ const [hold]=holds;
+ return hold.reason==='UNKNOWN_DELIVERY_DATE'&&hold.reasonNotes===null&&hold.heldByRequestingApp===false&&
+  validId(hold.id,'FulfillmentHold')?hold.id:'';
+}
 
 export async function listFulfillmentRoutes(id,api=admin){
  if(!validId(id,'Order'))throw Error(t('orderMessages.fulfillment.invalidOrder'));
@@ -53,24 +64,41 @@ export async function listFulfillmentRoutes(id,api=admin){
  return {routes:order.fulfillmentOrders.nodes.filter(route=>!['CANCELLED','CLOSED'].includes(route.status)),hasMore:order.fulfillmentOrders.pageInfo.hasNextPage};
 }
 
-export async function prepareFulfillment(orderId,routeId,api=admin){
+async function readShipment(orderId,routeId,api){
  if(!validId(routeId,'FulfillmentOrder'))throw Error(t('orderMessages.fulfillment.invalidRoute'));
  const [order,{fulfillmentOrder:route}]=await Promise.all([getOrder(orderId,api),api(FULFILLMENT_ROUTE_QUERY,{id:routeId})]);
  const blocker=fulfillmentBlocker(order);
  if(blocker)throw Error(blocker);
  if(route?.orderId!==orderId||route.id!==routeId)throw Error(t('orderMessages.fulfillment.routeMismatch'));
- const reason=routeBlocker(route);
- if(reason)throw Error(reason+'. Open the Shopify order for the available fulfillment actions.');
+ return {order,route};
+}
+function shipmentLines(order,route){
  if(!route.lineItems?.nodes||route.lineItems.pageInfo.hasNextPage)throw Error(t('orderMessages.fulfillment.tooManyLines'));
  const receipts=new Map(receivingLines(order).map(item=>[item.line.id,item]));
- const lines=route.lineItems.nodes.filter(line=>line.remainingQuantity>0).map(line=>{
+ return route.lineItems.nodes.filter(line=>line.remainingQuantity>0).map(line=>{
   const receipt=receipts.get(line.lineItem.id);
   if(!receipt||!Number.isSafeInteger(line.remainingQuantity)||line.remainingQuantity>receipt.required)throw Error(t('orderMessages.fulfillment.quantities'));
   return {id:line.id,title:receipt.line.title,variant:receipt.line.variantTitle||'',quantity:line.remainingQuantity,
    available:line.requiresShipping&&receipt.received===receipt.required};
  });
+}
+export async function prepareFulfillment(orderId,routeId,api=admin){
+ const {order,route}=await readShipment(orderId,routeId,api);
+ const reason=routeBlocker(route);
+ if(reason)throw Error(reason+'. Open the Shopify order for the available fulfillment actions.');
+ const lines=shipmentLines(order,route);
  const revision=JSON.stringify([order.updatedAt,route.updatedAt,route.assignedLocation?.location?.id,lines.map(line=>[line.id,line.quantity,line.available])]);
  return {location:route.assignedLocation?.name||'Shipping location',lines,revision};
+}
+export async function releasePreorderHold(orderId,routeId,holdId,api=admin){
+ const {order,route}=await readShipment(orderId,routeId,api);
+ if(!holdId||releasablePreorderHold(route)!==holdId)throw Error('The delivery-date hold changed. Refresh the order before trying again.');
+ const lines=shipmentLines(order,route);
+ if(!lines.length||lines.some(line=>!line.available))throw Error(t('orderMessages.fulfillment.receipt'));
+ const result=await api(RELEASE_PREORDER_HOLD,{id:routeId,holdIds:[holdId]});
+ const {fulfillmentOrder}=mutation(result,'fulfillmentOrderReleaseHold');
+ if(fulfillmentOrder?.id!==routeId||!Array.isArray(fulfillmentOrder.fulfillmentHolds)||
+  fulfillmentOrder.fulfillmentHolds.some(hold=>hold.id===holdId))throw Error('Shopify did not confirm the release. Refresh the order before trying again.');
 }
 
 function trackingPackage(value,required){

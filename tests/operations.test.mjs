@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyOperation,receivingLines,groupProcurement,purchaseCsv,saveOperation,operationsState} from '../shared/models/operations.mjs';
+import {applyOperation,eligibleForReceiving,receivingLines,groupProcurement,purchaseCsv,saveOperation,operationsState} from '../shared/models/operations.mjs';
 import {normalizeView,orderViewHref,changeView} from '../shared/models/worklists.mjs';
 import {effectiveProductTerms,effectiveProductWindow,PRODUCT_TAG,ORDER_TAG,updateProductTerms,closeCampaign,updateOrderNote,updateOrderTag} from '../shared/models/store-v2.mjs';
 import {orderQuery} from '../shared/models/native-report.mjs';
@@ -17,6 +17,18 @@ test('receipts are absolute, idempotent, bounded and correction requires a note'
  assert.throws(()=>applyOperation(saved,receive(0),at),/note/);
  assert.equal(applyOperation(saved,receive(0,'Stock correction'),at).receipts.length,0);
  assert.throws(()=>applyOperation(record({netPaymentSet:money('0.00'),displayFinancialStatus:'PENDING'}),receive(1),at),/verified/);
+});
+test('development test receipts are recorded on order detail and excluded from procurement',()=>{
+ const order=record({test:true,developmentStore:true});
+ const options={allowDevelopmentTest:true};
+ assert.equal(eligibleForReceiving(order,options),true);
+ assert.equal(eligibleForReceiving(order),false);
+ assert.equal(eligibleForReceiving({...order,developmentStore:false},options),false);
+ const receipt=applyOperation(order,receive(1),at);
+ assert.equal(receipt.receipts[0].quantity,1);
+ assert.deepEqual(groupProcurement([withOps(order,receipt)]).groups,[]);
+ assert.throws(()=>applyOperation(order,{kind:'note',note:'Test note'},at),/Test/);
+ assert.throws(()=>applyOperation({...order,developmentStore:false},receive(1),at),/Test/);
 });
 test('issues can be opened and resolved without changing financial status',()=>{
  const o=record(),state=applyOperation(o,{kind:'issue',id:'issue-1234',type:'Damage',note:'Torn'},at);
