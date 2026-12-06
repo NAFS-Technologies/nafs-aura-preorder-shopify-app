@@ -21,6 +21,8 @@ optional_scopes = ["read_locations", "write_merchant_managed_fulfillment_orders"
 [auth]
 redirect_urls = ["https://shopify.dev/apps/app-home/api/auth"]
 
+[network_access]
+allowed_sources = []
 
 [order.metafields.app.preorder_progress]
 name = "Preorder progress"

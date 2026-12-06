@@ -44,17 +44,58 @@ function packAppHomeData(source){
  for(const [start,end,text] of edits.sort(([a],[b])=>b-a))body=body.slice(0,start-offset)+text+body.slice(end-offset);
  const code=`
 shopify.extend('${target}',async (...__auraArgs)=>{
- let __auraData;
- try{
+ const start=__auraData=>${body};
+ const read=async()=>{
   const {data,errors}=await shopify.query(
-   'query AuraAppHomeRelease {currentAppInstallation{metafield(namespace:"$app",key:"${key}"){value}}}',{version:'2026-07'});
-  const raw=data?.currentAppInstallation?.metafield?.value;
-  if(errors?.length||typeof raw!=='string')throw Error();
+   'query AuraAppHomeRelease {currentAppInstallation{id metafield(namespace:"$app",key:"${key}"){value}}}',{version:'2026-07'});
+  if(errors?.length||!data?.currentAppInstallation?.id)throw Error();
+  return data.currentAppInstallation;
+ };
+ const verified=async raw=>{
   const parsed=JSON.parse(raw);
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parsed)));
   const hex=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
   if(hex!=='${digest}')throw Error();
-  __auraData=parsed;
+  return parsed;
+ };
+ try{
+  const installation=await read();
+  if(installation.metafield)return start(await verified(installation.metafield.value));
+  const page=document.createElement('s-page'),section=document.createElement('s-section');
+  const field=document.createElement('s-text-area'),button=document.createElement('s-button');
+  page.setAttribute('heading','Aura Preorders');
+  section.setAttribute('heading','Set up App Home');
+  field.setAttribute('label','App Home release data');
+  field.setAttribute('details','Paste the contents of app-home-release.json for this version.');
+  button.setAttribute('variant','primary');
+  button.textContent='Set up App Home';
+  let busy=false;
+  button.addEventListener('click',async()=>{
+   if(busy)return;
+   busy=true;
+   button.setAttribute('loading','');
+   let error='Paste the release file for this version and try again.';
+   try{
+    const {key,value}=JSON.parse(field.value);
+    if(key!=='${key}'||typeof value!=='string'||value.length>120000)throw Error();
+    const payload=await verified(value);
+    error='Shopify could not save the setup. Try again or reopen Aura.';
+    await shopify.query('mutation SetupAuraAppHome($input:[MetafieldsSetInput!]!){metafieldsSet(metafields:$input){userErrors{message}}}',{
+     version:'2026-07',variables:{input:[{ownerId:installation.id,namespace:'$app',key,type:'json',value:JSON.stringify(payload),compareDigest:null}]},
+    });
+    const saved=await verified((await read()).metafield?.value);
+    page.remove();
+    start(saved);
+   }catch{
+    field.setAttribute('error',error);
+    button.removeAttribute('loading');
+    busy=false;
+   }
+  });
+  section.appendChild(field);
+  section.appendChild(button);
+  page.appendChild(section);
+  document.body.appendChild(page);
  }catch{
   const page=document.createElement('s-page'),banner=document.createElement('s-banner');
   page.setAttribute('heading','Aura Preorders');
@@ -64,7 +105,6 @@ shopify.extend('${target}',async (...__auraArgs)=>{
   document.body.appendChild(page);
   return;
  }
- return ${body};
 });
 `;
  return {code,key,data};

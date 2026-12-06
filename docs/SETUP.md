@@ -93,7 +93,11 @@ npm run deploy -- --no-build --config <config>
 
 The Shopify CLI build prepares extensions. `build:app-home` then creates the packed entrypoint and its exact static-data manifest. The seed script checks the manifest-derived key and installed app identity, writes matching private AppInstallation data when absent, and reads it back before succeeding. Deploy with `--no-build` to preserve that checked entrypoint. Do not rebuild or change source between packing, seeding and deployment; repeat the sequence for a changed artifact.
 
-Static text and GraphQL selections are persisted as data under a release-specific key. The entrypoint verifies their SHA-256 digest before use. It does not fetch or evaluate remote executable code. Missing or mismatched data fails closed with an error view. Retain prior release data for rollback; every previous entrypoint needs its matching payload.
+Keep `app-home-release.json` with the deployed version. On a merchant store missing that version’s data, open Aura Preorders and paste the file’s contents into **Set up App Home**. Aura verifies the release digest, creates the app-owned record, and reads it back before opening the app. Shopify CLI limits `app execute` mutations to development stores.
+
+Static text and GraphQL selections are persisted as data under a release-specific key. The entrypoint verifies their SHA-256 digest before use. It does not fetch or evaluate remote executable code. A missing record opens setup. A mismatched record fails closed with an error view. Retain prior release data for rollback; every previous entrypoint needs its matching payload.
+
+Shopify manages IP enforcement in the Dev Dashboard. The **Block all requests** policy permits embedded Direct API access and blocks Admin API calls that use Aura’s app access tokens. For installs under this policy, initialize App Home from the release manifest in Shopify Admin.
 
 Deploy the entire stack as one release. Intermediate branches can have mismatched routes, proof rules, definitions, targets and data. Complete development-store acceptance before authorizing the corresponding live rollout.
 
