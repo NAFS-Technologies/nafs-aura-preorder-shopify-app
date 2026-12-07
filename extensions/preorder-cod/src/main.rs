@@ -1,7 +1,7 @@
 use shopify_function::prelude::*;
 use shopify_function::Result;
 
-#[typegen("./schema.graphql")]
+#[typegen("./schema.graphql", enums_as_str = [])]
 mod schema {
     #[query("./src/run.graphql")]
     pub mod run {}
