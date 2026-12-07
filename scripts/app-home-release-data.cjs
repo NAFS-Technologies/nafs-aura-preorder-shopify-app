@@ -25,7 +25,7 @@ function packAppHomeData(source){
   // Preserve a fresh array on each evaluation while keeping literal option lists in release data.
   if(ts.isArrayLiteralExpression(node)&&node.elements.length>=3&&node.elements.every(ts.isStringLiteral)){
    const json=JSON.stringify(node.elements.map(item=>item.text));
-   edits.push([node.getStart(file),node.end,'JSON.parse('+reference(json)+')']);
+   edits.push([node.getStart(file),node.end,'(JSON.parse('+reference(json)+'))']);
    return;
   }
   if(ts.isStringLiteralLike(node)&&node!==node.parent.name&&!ts.isExpressionStatement(node.parent)&&isPayload(node.text)){
