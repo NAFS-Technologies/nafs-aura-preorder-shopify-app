@@ -23,7 +23,7 @@ jobs:
       - run: cargo test
       - run: cargo build --release --target wasm32-unknown-unknown
       - name: Verify Shopify Function export
-        run: node -e "const fs=require('fs');const b=fs.readFileSync('target/wasm32-unknown-unknown/release/aura_preorder_cod.wasm');if(!WebAssembly.Module.exports(new WebAssembly.Module(b)).some(e=>e.name==='cart-payment-methods-transform-run'))throw Error('Missing Shopify Function entrypoint')"
+        run: node -e "const fs=require('fs');const b=fs.readFileSync('target/wasm32-unknown-unknown/release/aura_preorder_cod.wasm');if(!WebAssembly.Module.exports(new WebAssembly.Module(b)).some(e=>e.name==='cart_payment_methods_transform_run'))throw Error('Missing Shopify Function entrypoint')"
       - uses: actions/upload-artifact@v4
         with:
           name: aura-preorder-cod-wasm
