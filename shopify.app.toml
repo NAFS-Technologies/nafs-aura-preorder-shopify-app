@@ -15,7 +15,7 @@ direct_api_mode = "online"
 embedded_app_direct_api_access = true
 
 [access_scopes]
-scopes = "read_products,write_products,read_inventory,read_customers,read_orders,read_all_orders,write_orders,read_payment_terms,read_purchase_options,write_purchase_options,read_publications,write_publications,customer_read_orders,customer_write_orders"
+scopes = "read_products,write_products,write_payment_customizations,read_inventory,read_customers,read_orders,read_all_orders,write_orders,read_payment_terms,read_purchase_options,write_purchase_options,read_publications,write_publications,customer_read_orders,customer_write_orders"
 optional_scopes = ["read_locations", "write_merchant_managed_fulfillment_orders", "write_order_edits", "write_returns"]
 
 [auth]

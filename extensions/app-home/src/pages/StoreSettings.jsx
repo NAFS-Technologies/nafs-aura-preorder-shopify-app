@@ -6,6 +6,7 @@ import {DEFAULT_FIELDS,CHECKOUT_FIELDS,PAYMENT_PROVIDERS,PAYMENT_DAYS,generalVal
 import {Button,Select,Check,ErrorBanner,useTask,useReadList,toast,ResponsiveGrid,NavRows,Field,Empty,Search} from '../ui/Native.jsx';
 import {useLocation} from 'preact-iso';
 import {normalized} from '../ui/presentation.mjs';
+import {PreorderCod} from './PreorderCod.jsx';
 import {FulfillmentAccess} from './OrderFulfillmentActions.jsx';
 const loadSettings=()=>v.settings();
 const loadReadiness=()=>v.checkoutReadiness();
@@ -303,6 +304,7 @@ export function PaymentsV2(){
      <s-banner tone="warning">{t('settings.deferredPreorderPayments')}</s-banner>
     </s-stack>
    </s-section>
+   <PreorderCod/>
    <s-section heading="Store payment capture">
     <s-stack gap="base">
      <s-paragraph>{t('settings.changeShopifyCaptures')}</s-paragraph>

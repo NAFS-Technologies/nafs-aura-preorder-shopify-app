@@ -1,0 +1,4 @@
+{
+  "name": "Pre-order cash on delivery",
+  "description": "Hide Shopify Cash on Delivery when an order contains an Aura pre-order or test deposit."
+}

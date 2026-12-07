@@ -115,3 +115,10 @@ Deploy the entire stack as one release. Intermediate branches can have mismatche
 | Release artifact | Matching manifest/hash seeding/readback, all bundle gates, deployed matching targets and rollback using retained release data. |
 
 These gates remain pending until performed and recorded in the linked store. Local source validation cannot establish their outcome.
+
+
+### Native COD for ready stock
+
+After releasing the app version containing `aura-preorder-cod` and granting `write_payment_customizations`, open **Aura Preorders → Settings → Payments → Enable pre-order rule**. Check that it reads **Pre-order rule active**, then enable Shopify's built-in **Cash on Delivery (COD)** in Settings → Payments. App deployment and shop-specific rule activation are separate steps. The Checkouts payment function reads Shopify product tags rather than browser-supplied line properties. It covers native products tagged `aura-preorder-v2`, test deposits tagged `aura-test-deposit`, and mixed checkouts.
+
+Verify that COD appears on a ready-stock payment screen and is absent on each of the six test-deposit payment screens. Use the Test payment gateway for submitted development orders. A storewide-disabled manual method does not verify the conditional rule. Shopify requires a supported store plan for Functions distributed through custom apps.
