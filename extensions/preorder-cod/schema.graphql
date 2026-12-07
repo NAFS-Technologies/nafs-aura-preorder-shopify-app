@@ -1,0 +1,18 @@
+# Subset of Shopify's 2026-10 Payment Customization schema used by this function.
+schema { query: Input, mutation: MutationRoot }
+directive @oneOf on INPUT_OBJECT
+scalar Void
+scalar ID
+type Input { cart: Cart!, paymentMethods: [PaymentCustomizationPaymentMethod!]! }
+type Cart { lines: [CartLine!]! }
+type CartLine { merchandise: Merchandise! }
+union Merchandise = CustomProduct | ProductVariant
+type CustomProduct { title: String! }
+type ProductVariant { product: Product! }
+type Product { hasAnyTag(tags: [String!]!): Boolean! }
+type PaymentCustomizationPaymentMethod { id: ID!, name: String! }
+type MutationRoot { cartPaymentMethodsTransformRun(result: CartPaymentMethodsTransformRunResult!): Void! }
+input CartPaymentMethodsTransformRunResult { operations: [Operation!]! }
+input Operation @oneOf { paymentMethodHide: PaymentMethodHideOperation }
+input PaymentMethodHideOperation { paymentMethodId: ID!, placements: [PaymentCustomizationPaymentMethodPlacement!] }
+enum PaymentCustomizationPaymentMethodPlacement { ACCELERATED_CHECKOUT PAYMENT_METHOD }

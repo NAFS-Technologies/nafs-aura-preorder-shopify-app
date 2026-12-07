@@ -1,0 +1,18 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "t:name"
+description = "t:description"
+handle = "aura-preorder-cod"
+type = "function"
+uid = "d8ce69de-5d02-4d09-9362-6be4c7f262e5"
+
+  [[extensions.targeting]]
+  target = "cart.payment-methods.transform.run"
+  input_query = "src/run.graphql"
+  export = "cart-payment-methods-transform-run"
+
+  [extensions.build]
+  command = "cargo build --release --target wasm32-unknown-unknown"
+  path = "target/wasm32-unknown-unknown/release/aura_preorder_cod.wasm"
+  watch = ["src/**/*.rs", "src/**/*.graphql", "schema.graphql", "Cargo.toml"]

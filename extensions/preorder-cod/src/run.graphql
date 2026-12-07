@@ -1,0 +1,15 @@
+query RunInput {
+  cart {
+    lines {
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          product {
+            preorder: hasAnyTag(tags: ["aura-preorder-v2", "aura-test-deposit"])
+          }
+        }
+      }
+    }
+  }
+  paymentMethods { id name }
+}

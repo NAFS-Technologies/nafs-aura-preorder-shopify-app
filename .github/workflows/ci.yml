@@ -11,6 +11,23 @@ concurrency:
   group: preorder-checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  preorder-cod:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: extensions/preorder-cod
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo test
+      - run: cargo build --release --target wasm32-unknown-unknown
+      - name: Verify Shopify Function export
+        run: node -e "const fs=require('fs');const b=fs.readFileSync('target/wasm32-unknown-unknown/release/aura_preorder_cod.wasm');if(!WebAssembly.Module.exports(new WebAssembly.Module(b)).some(e=>e.name==='cart-payment-methods-transform-run'))throw Error('Missing Shopify Function entrypoint')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-preorder-cod-wasm
+          path: extensions/preorder-cod/target/wasm32-unknown-unknown/release/aura_preorder_cod.wasm
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
